@@ -1,0 +1,584 @@
+package com.meterpulse.app.ui.meter
+
+import androidx.lifecycle.SavedStateHandle
+import androidx.lifecycle.ViewModel
+import androidx.lifecycle.viewModelScope
+import androidx.navigation.toRoute
+import com.meterpulse.app.domain.math.PlausibilityReport
+import com.meterpulse.app.domain.math.ReadingPlausibilityChecker
+import com.meterpulse.app.domain.model.MeasurementUnit
+import com.meterpulse.app.domain.model.MeterReplacement
+import com.meterpulse.app.domain.model.MeterReplacementRequest
+import com.meterpulse.app.domain.model.MeterType
+import com.meterpulse.app.domain.model.MeterWithRegisters
+import com.meterpulse.app.domain.model.Reading
+import com.meterpulse.app.domain.model.RegisterRole
+import com.meterpulse.app.domain.model.ReplacementRegisterSpec
+import com.meterpulse.app.domain.ocr.ReadingPhotoStore
+import com.meterpulse.app.domain.repository.MeterRepository
+import com.meterpulse.app.domain.repository.ReadingRepository
+import com.meterpulse.app.domain.time.TimeProvider
+import com.meterpulse.app.domain.usecase.BuildDashboardSnapshotUseCase
+import com.meterpulse.app.domain.usecase.ReadingHistoryItem
+import com.meterpulse.app.ui.common.GermanNumberFormat
+import com.meterpulse.app.ui.navigation.MeterPulseDestination
+import dagger.hilt.android.lifecycle.HiltViewModel
+import java.math.BigDecimal
+import java.time.LocalDate
+import javax.inject.Inject
+import kotlinx.coroutines.flow.MutableSharedFlow
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.SharedFlow
+import kotlinx.coroutines.flow.SharingStarted
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asSharedFlow
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.stateIn
+import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.launch
+
+data class EditReadingSheetState(
+    val reading: Reading,
+    val registerRole: RegisterRole,
+    val unit: MeasurementUnit,
+    val rolloverDigits: Int?,
+    val readingDate: LocalDate,
+    val valueText: String,
+    val isRollover: Boolean,
+    val note: String,
+    val reportedToProvider: Boolean,
+    val parseError: String? = null,
+    val plausibilityReport: PlausibilityReport? = null,
+    val isSaving: Boolean = false,
+) {
+    val canSave: Boolean
+        get() = !isSaving &&
+            valueText.isNotBlank() &&
+            parseError == null &&
+            plausibilityReport?.hasErrors != true
+}
+
+data class EditMeterSheetState(
+    val name: String,
+    val meterNumber: String,
+    val location: String,
+    val rolloverDigitsText: String,
+    val nameError: String? = null,
+    val meterNumberError: String? = null,
+    val rolloverError: String? = null,
+    val isSaving: Boolean = false,
+)
+
+data class MeterReplacementSheetState(
+    val removedOn: LocalDate,
+    val installedOn: LocalDate,
+    val newMeterName: String,
+    val newMeterType: MeterType,
+    val newMeterNumber: String = "",
+    val newLocation: String = "",
+    val newRolloverDigitsText: String = "",
+    val oldClosingTexts: Map<Long, String> = emptyMap(),
+    val newOpeningTexts: Map<RegisterRole, String> = emptyMap(),
+    val note: String = "",
+    val reportedToProvider: Boolean = true,
+    val errorMessage: String? = null,
+    val isSaving: Boolean = false,
+)
+
+data class MeterDetailUiState(
+    val isLoading: Boolean = true,
+    val meterWithRegisters: MeterWithRegisters? = null,
+    val history: List<ReadingHistoryItem> = emptyList(),
+    val replacements: List<MeterReplacement> = emptyList(),
+    val editReadingSheet: EditReadingSheetState? = null,
+    val pendingDeleteReading: ReadingHistoryItem? = null,
+    val editMeterSheet: EditMeterSheetState? = null,
+    val replacementSheet: MeterReplacementSheetState? = null,
+    val showArchiveConfirmDialog: Boolean = false,
+)
+
+sealed interface MeterDetailEvent {
+    data class ShowSnackbar(val message: String) : MeterDetailEvent
+    data class NavigateToReplacedMeter(val newMeterId: Long) : MeterDetailEvent
+    data object NavigateBack : MeterDetailEvent
+}
+
+private data class MeterDetailOverlayState(
+    val editReadingSheet: EditReadingSheetState? = null,
+    val pendingDeleteReading: ReadingHistoryItem? = null,
+    val editMeterSheet: EditMeterSheetState? = null,
+    val replacementSheet: MeterReplacementSheetState? = null,
+    val showArchiveConfirmDialog: Boolean = false,
+)
+
+@HiltViewModel
+class MeterDetailViewModel @Inject constructor(
+    savedStateHandle: SavedStateHandle,
+    private val meterRepository: MeterRepository,
+    private val readingRepository: ReadingRepository,
+    private val readingPhotoStore: ReadingPhotoStore,
+    private val timeProvider: TimeProvider,
+) : ViewModel() {
+
+    val meterId: Long = savedStateHandle.get<Long>("meterId")
+        ?: savedStateHandle.toRoute<MeterPulseDestination.MeterDetail>().meterId
+
+    private val overlayState = MutableStateFlow(MeterDetailOverlayState())
+    private val latestMeter = MutableStateFlow<MeterWithRegisters?>(null)
+    private val latestReadings = MutableStateFlow<List<Reading>>(emptyList())
+
+    private val _events = MutableSharedFlow<MeterDetailEvent>(extraBufferCapacity = 4)
+    val events: SharedFlow<MeterDetailEvent> = _events.asSharedFlow()
+
+    val uiState: StateFlow<MeterDetailUiState> = combine(
+        meterRepository.observeAllMetersWithRegisters(),
+        readingRepository.observeReadingsForMeter(meterId),
+        overlayState,
+    ) { allMeters, meterReadings, overlay ->
+        val meter = allMeters.firstOrNull { it.meter.id == meterId }
+        latestMeter.value = meter
+        latestReadings.value = meterReadings
+        val history = if (meter != null) {
+            BuildDashboardSnapshotUseCase.buildMeterHistory(meter, meterReadings)
+        } else {
+            emptyList()
+        }
+        MeterDetailUiState(
+            isLoading = false,
+            meterWithRegisters = meter,
+            history = history,
+            editReadingSheet = overlay.editReadingSheet,
+            pendingDeleteReading = overlay.pendingDeleteReading,
+            editMeterSheet = overlay.editMeterSheet,
+            replacementSheet = overlay.replacementSheet,
+            showArchiveConfirmDialog = overlay.showArchiveConfirmDialog,
+        )
+    }.stateIn(
+        scope = viewModelScope,
+        started = SharingStarted.WhileSubscribed(5_000),
+        initialValue = MeterDetailUiState(),
+    )
+
+    fun openEditReading(item: ReadingHistoryItem) {
+        val meter = latestMeter.value ?: return
+        val rolloverDigits = item.register.effectiveRolloverDigits(meter.meter.rolloverDigits)
+        val initial = EditReadingSheetState(
+            reading = item.reading,
+            registerRole = item.register.role,
+            unit = item.register.unit,
+            rolloverDigits = rolloverDigits,
+            readingDate = item.reading.readingDate,
+            valueText = GermanNumberFormat.formatInputDecimal(item.reading.value),
+            isRollover = item.reading.isRollover,
+            note = item.reading.note.orEmpty(),
+            reportedToProvider = item.reading.reportedToProvider,
+        )
+        overlayState.update {
+            it.copy(editReadingSheet = evaluateEditReading(initial))
+        }
+    }
+
+    fun dismissEditReading() {
+        overlayState.update { it.copy(editReadingSheet = null) }
+    }
+
+    fun updateEditReadingValue(rawValue: String) {
+        overlayState.update { overlay ->
+            val current = overlay.editReadingSheet ?: return@update overlay
+            overlay.copy(editReadingSheet = evaluateEditReading(current.copy(valueText = rawValue)))
+        }
+    }
+
+    fun updateEditReadingDate(date: LocalDate) {
+        overlayState.update { overlay ->
+            val current = overlay.editReadingSheet ?: return@update overlay
+            overlay.copy(editReadingSheet = evaluateEditReading(current.copy(readingDate = date)))
+        }
+    }
+
+    fun updateEditReadingRollover(isRollover: Boolean) {
+        overlayState.update { overlay ->
+            val current = overlay.editReadingSheet ?: return@update overlay
+            overlay.copy(editReadingSheet = evaluateEditReading(current.copy(isRollover = isRollover)))
+        }
+    }
+
+    fun updateEditReadingNote(note: String) {
+        overlayState.update { overlay ->
+            val current = overlay.editReadingSheet ?: return@update overlay
+            overlay.copy(editReadingSheet = current.copy(note = note))
+        }
+    }
+
+    fun updateEditReadingReported(reported: Boolean) {
+        overlayState.update { overlay ->
+            val current = overlay.editReadingSheet ?: return@update overlay
+            overlay.copy(editReadingSheet = current.copy(reportedToProvider = reported))
+        }
+    }
+
+    fun saveEditedReading() {
+        val sheet = overlayState.value.editReadingSheet ?: return
+        if (!sheet.canSave) return
+        val parsed = GermanNumberFormat.parseDecimal(sheet.valueText) ?: return
+
+        overlayState.update { overlay ->
+            overlay.copy(editReadingSheet = sheet.copy(isSaving = true))
+        }
+
+        val updated = sheet.reading.copy(
+            readingDate = sheet.readingDate,
+            value = parsed,
+            isRollover = sheet.isRollover,
+            note = sheet.note.trim().ifBlank { null },
+            reportedToProvider = sheet.reportedToProvider,
+        )
+
+        viewModelScope.launch {
+            runCatching {
+                readingRepository.upsertReading(updated)
+            }.onSuccess {
+                overlayState.update { it.copy(editReadingSheet = null) }
+                _events.emit(MeterDetailEvent.ShowSnackbar("Ablesung aktualisiert."))
+            }.onFailure { error ->
+                overlayState.update { overlay ->
+                    overlay.copy(
+                        editReadingSheet = overlay.editReadingSheet?.copy(
+                            isSaving = false,
+                            parseError = error.message ?: "Aktualisierung fehlgeschlagen.",
+                        ),
+                    )
+                }
+            }
+        }
+    }
+
+    fun requestDeleteReading(item: ReadingHistoryItem) {
+        overlayState.update { it.copy(pendingDeleteReading = item) }
+    }
+
+    fun dismissDeleteReading() {
+        overlayState.update { it.copy(pendingDeleteReading = null) }
+    }
+
+    fun confirmDeleteReading() {
+        val target = overlayState.value.pendingDeleteReading ?: return
+        overlayState.update { it.copy(pendingDeleteReading = null) }
+        viewModelScope.launch {
+            runCatching {
+                readingRepository.deleteReading(target.reading.id)
+                val photoPath = target.reading.photoPath
+                if (!photoPath.isNullOrBlank() && readingRepository.countReadingsWithPhotoPath(photoPath) == 0) {
+                    readingPhotoStore.deleteCommittedPhoto(photoPath)
+                }
+            }.onSuccess {
+                _events.emit(MeterDetailEvent.ShowSnackbar("Ablesung gelöscht."))
+            }.onFailure { error ->
+                _events.emit(MeterDetailEvent.ShowSnackbar(error.message ?: "Löschen fehlgeschlagen."))
+            }
+        }
+    }
+
+    fun openEditMeterSheet() {
+        val meter = latestMeter.value?.meter ?: return
+        overlayState.update {
+            it.copy(
+                editMeterSheet = EditMeterSheetState(
+                    name = meter.name,
+                    meterNumber = meter.meterNumber,
+                    location = meter.location.orEmpty(),
+                    rolloverDigitsText = meter.rolloverDigits?.toString().orEmpty(),
+                ),
+            )
+        }
+    }
+
+    fun dismissEditMeterSheet() {
+        overlayState.update { it.copy(editMeterSheet = null) }
+    }
+
+    fun updateEditMeterName(value: String) {
+        overlayState.update { o -> o.copy(editMeterSheet = o.editMeterSheet?.copy(name = value, nameError = null)) }
+    }
+
+    fun updateEditMeterNumber(value: String) {
+        overlayState.update { o ->
+            o.copy(editMeterSheet = o.editMeterSheet?.copy(meterNumber = value, meterNumberError = null))
+        }
+    }
+
+    fun updateEditMeterLocation(value: String) {
+        overlayState.update { o -> o.copy(editMeterSheet = o.editMeterSheet?.copy(location = value)) }
+    }
+
+    fun updateEditMeterRollover(value: String) {
+        overlayState.update { o ->
+            o.copy(editMeterSheet = o.editMeterSheet?.copy(rolloverDigitsText = value, rolloverError = null))
+        }
+    }
+
+    fun saveEditedMeter() {
+        val sheet = overlayState.value.editMeterSheet ?: return
+        val existing = latestMeter.value?.meter ?: return
+        if (sheet.isSaving) return
+
+        val trimmedName = sheet.name.trim()
+        val trimmedNumber = sheet.meterNumber.trim()
+        val nameError = if (trimmedName.isEmpty()) "Bitte eine Bezeichnung angeben." else null
+        val numberError = if (trimmedNumber.isEmpty()) "Bitte eine Zählernummer angeben." else null
+        val rolloverDigits: Int?
+        val rolloverError: String?
+        if (sheet.rolloverDigitsText.isBlank()) {
+            rolloverDigits = null
+            rolloverError = null
+        } else {
+            val parsed = GermanNumberFormat.parsePositiveInt(sheet.rolloverDigitsText)
+            if (parsed == null || parsed !in 1..12) {
+                rolloverDigits = null
+                rolloverError = "Gültige Vorkommastellen: 1 bis 12."
+            } else {
+                rolloverDigits = parsed
+                rolloverError = null
+            }
+        }
+
+        if (nameError != null || numberError != null || rolloverError != null) {
+            overlayState.update { o ->
+                o.copy(
+                    editMeterSheet = sheet.copy(
+                        nameError = nameError,
+                        meterNumberError = numberError,
+                        rolloverError = rolloverError,
+                    ),
+                )
+            }
+            return
+        }
+
+        overlayState.update { o -> o.copy(editMeterSheet = sheet.copy(isSaving = true)) }
+
+        viewModelScope.launch {
+            runCatching {
+                meterRepository.updateMeter(
+                    existing.copy(
+                        name = trimmedName,
+                        meterNumber = trimmedNumber,
+                        location = sheet.location.trim().ifBlank { null },
+                        rolloverDigits = rolloverDigits,
+                    ),
+                )
+            }.onSuccess {
+                overlayState.update { it.copy(editMeterSheet = null) }
+                _events.emit(MeterDetailEvent.ShowSnackbar("Zähler aktualisiert."))
+            }.onFailure { error ->
+                overlayState.update { o ->
+                    o.copy(
+                        editMeterSheet = o.editMeterSheet?.copy(
+                            isSaving = false,
+                            nameError = error.message ?: "Speichern fehlgeschlagen.",
+                        ),
+                    )
+                }
+            }
+        }
+    }
+
+    fun openReplacementWizard() {
+        val mwr = latestMeter.value ?: return
+        val today = timeProvider.today()
+        val readingsByReg = latestReadings.value.groupBy { it.registerId }
+        val prefilledClosing = mwr.registers.associate { reg ->
+            val lastVal = readingsByReg[reg.id]
+                ?.maxWithOrNull(compareBy<Reading>({ it.readingDate }, { it.recordedAtEpochMillis }, { it.id }))
+                ?.value
+            reg.id to (lastVal?.let { GermanNumberFormat.formatInputDecimal(it) } ?: "")
+        }
+        val defaultOpening = mwr.meter.meterType.defaultRegisterRoles.associateWith { "0" }
+        overlayState.update {
+            it.copy(
+                replacementSheet = MeterReplacementSheetState(
+                    removedOn = today,
+                    installedOn = today,
+                    newMeterName = mwr.meter.name,
+                    newMeterType = mwr.meter.meterType,
+                    newLocation = mwr.meter.location.orEmpty(),
+                    newRolloverDigitsText = mwr.meter.rolloverDigits?.toString().orEmpty(),
+                    oldClosingTexts = prefilledClosing,
+                    newOpeningTexts = defaultOpening,
+                ),
+            )
+        }
+    }
+
+    fun dismissReplacementWizard() {
+        overlayState.update { it.copy(replacementSheet = null) }
+    }
+
+    fun updateReplacementState(transform: (MeterReplacementSheetState) -> MeterReplacementSheetState) {
+        overlayState.update { overlay ->
+            val current = overlay.replacementSheet ?: return@update overlay
+            overlay.copy(replacementSheet = transform(current).copy(errorMessage = null))
+        }
+    }
+
+    fun submitMeterReplacement() {
+        val sheet = overlayState.value.replacementSheet ?: return
+        val oldMwr = latestMeter.value ?: return
+        if (sheet.isSaving) return
+
+        val newName = sheet.newMeterName.trim()
+        val newNumber = sheet.newMeterNumber.trim()
+        if (newName.isEmpty() || newNumber.isEmpty()) {
+            overlayState.update { o ->
+                o.copy(replacementSheet = sheet.copy(errorMessage = "Bitte Bezeichnung und Zählernummer des neuen Zählers angeben."))
+            }
+            return
+        }
+        if (sheet.installedOn.isBefore(sheet.removedOn)) {
+            overlayState.update { o ->
+                o.copy(replacementSheet = sheet.copy(errorMessage = "Das Einbaudatum darf nicht vor dem Ausbaudatum liegen."))
+            }
+            return
+        }
+
+        val newRolloverDigits = if (sheet.newRolloverDigitsText.isBlank()) {
+            null
+        } else {
+            val parsed = GermanNumberFormat.parsePositiveInt(sheet.newRolloverDigitsText)
+            if (parsed == null || parsed !in 1..12) {
+                overlayState.update { o ->
+                    o.copy(replacementSheet = sheet.copy(errorMessage = "Vorkommastellen müssen zwischen 1 und 12 liegen."))
+                }
+                return
+            }
+            parsed
+        }
+
+        val oldRegsByRole = oldMwr.registers.associateBy { it.role }
+        val newRoles = sheet.newMeterType.defaultRegisterRoles
+        val allRoles = (oldMwr.registers.map { it.role } + newRoles).distinct()
+
+        val transfers = mutableListOf<ReplacementRegisterSpec>()
+        for (role in allRoles) {
+            val oldReg = oldRegsByRole[role]
+            val closingText = oldReg?.let { sheet.oldClosingTexts[it.id].orEmpty() }.orEmpty()
+            val closingVal = if (closingText.isNotBlank()) {
+                val v = GermanNumberFormat.parseDecimal(closingText)
+                if (v == null || v < BigDecimal.ZERO) {
+                    overlayState.update { o ->
+                        o.copy(replacementSheet = sheet.copy(errorMessage = "Ungültiger Endstand für ${role.displayNameDe}."))
+                    }
+                    return
+                }
+                v
+            } else {
+                null
+            }
+
+            val hasNewRole = role in newRoles
+            val openingText = if (hasNewRole) sheet.newOpeningTexts[role].orEmpty() else ""
+            val openingVal = if (openingText.isNotBlank()) {
+                val v = GermanNumberFormat.parseDecimal(openingText)
+                if (v == null || v < BigDecimal.ZERO) {
+                    overlayState.update { o ->
+                        o.copy(replacementSheet = sheet.copy(errorMessage = "Ungültiger Startstand für ${role.displayNameDe}."))
+                    }
+                    return
+                }
+                v
+            } else {
+                null
+            }
+
+            transfers.add(
+                ReplacementRegisterSpec(
+                    oldRegisterId = oldReg?.id,
+                    oldClosingValue = closingVal,
+                    newRole = if (hasNewRole) role else null,
+                    newObisCode = if (hasNewRole) role.defaultObisCode else null,
+                    newOpeningValue = openingVal,
+                    newRolloverDigits = newRolloverDigits,
+                    reportedToProvider = sheet.reportedToProvider,
+                ),
+            )
+        }
+
+        overlayState.update { o -> o.copy(replacementSheet = sheet.copy(isSaving = true, errorMessage = null)) }
+
+        val request = MeterReplacementRequest(
+            oldMeterId = oldMwr.meter.id,
+            newMeterName = newName,
+            newMeterType = sheet.newMeterType,
+            newMeterNumber = newNumber,
+            newLocation = sheet.newLocation.trim().ifBlank { null },
+            newRolloverDigits = newRolloverDigits,
+            removedOn = sheet.removedOn,
+            installedOn = sheet.installedOn,
+            note = sheet.note.trim().ifBlank { null },
+            recordedAtEpochMillis = timeProvider.nowEpochMillis(),
+            registerTransfers = transfers,
+        )
+
+        viewModelScope.launch {
+            runCatching {
+                meterRepository.replaceMeter(request)
+            }.onSuccess { replacement ->
+                overlayState.update { it.copy(replacementSheet = null) }
+                _events.emit(MeterDetailEvent.ShowSnackbar("Zählerwechsel erfolgreich durchgeführt."))
+                _events.emit(MeterDetailEvent.NavigateToReplacedMeter(replacement.newMeterId))
+            }.onFailure { error ->
+                overlayState.update { o ->
+                    o.copy(
+                        replacementSheet = o.replacementSheet?.copy(
+                            isSaving = false,
+                            errorMessage = error.message ?: "Zählerwechsel fehlgeschlagen.",
+                        ),
+                    )
+                }
+            }
+        }
+    }
+
+    fun requestArchiveMeter() {
+        overlayState.update { it.copy(showArchiveConfirmDialog = true) }
+    }
+
+    fun dismissArchiveMeter() {
+        overlayState.update { it.copy(showArchiveConfirmDialog = false) }
+    }
+
+    fun confirmArchiveMeter() {
+        overlayState.update { it.copy(showArchiveConfirmDialog = false) }
+        viewModelScope.launch {
+            runCatching {
+                meterRepository.archiveMeter(meterId = meterId, removedOn = timeProvider.today())
+            }.onSuccess {
+                _events.emit(MeterDetailEvent.ShowSnackbar("Zähler archiviert."))
+                _events.emit(MeterDetailEvent.NavigateBack)
+            }.onFailure { error ->
+                _events.emit(MeterDetailEvent.ShowSnackbar(error.message ?: "Archivieren fehlgeschlagen."))
+            }
+        }
+    }
+
+    private fun evaluateEditReading(sheet: EditReadingSheetState): EditReadingSheetState {
+        if (sheet.valueText.isBlank()) {
+            return sheet.copy(parseError = "Bitte einen Zählerstand eingeben.", plausibilityReport = null)
+        }
+        val parsed = GermanNumberFormat.parseDecimal(sheet.valueText)
+            ?: return sheet.copy(parseError = "Ungültiger Zahlenwert.", plausibilityReport = null)
+
+        val regReadings = latestReadings.value.filter { it.registerId == sheet.reading.registerId }
+        val report = ReadingPlausibilityChecker.check(
+            candidateDate = sheet.readingDate,
+            candidateValue = parsed,
+            isRolloverMarked = sheet.isRollover,
+            existingReadings = regReadings,
+            registerRole = sheet.registerRole,
+            rolloverDigits = sheet.rolloverDigits,
+            asOfDate = timeProvider.today(),
+            editingReadingId = sheet.reading.id,
+        )
+        return sheet.copy(parseError = null, plausibilityReport = report)
+    }
+}

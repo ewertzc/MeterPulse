@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+    Android 10-11 (API 29-30) full backup exclusion rules.
+    Explicitly excludes Tink Keystore keyset preferences and encrypted Home Assistant token storage.
+-->
+<full-backup-content>
+    <exclude domain="sharedpref" path="meterpulse_ha_keyset_prefs.xml" />
+    <exclude domain="file" path="ha_secrets/" />
+    <exclude domain="file" path="datastore/meterpulse_ha_config.preferences_pb" />
+</full-backup-content>

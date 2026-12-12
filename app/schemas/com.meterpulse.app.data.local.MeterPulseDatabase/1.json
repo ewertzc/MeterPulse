@@ -1,0 +1,891 @@
+{
+  "formatVersion": 1,
+  "database": {
+    "version": 1,
+    "identityHash": "a68a976b0f9cb0c321f0a088e1fbaa86",
+    "entities": [
+      {
+        "tableName": "supply_points",
+        "createSql": "CREATE TABLE IF NOT EXISTS `${TABLE_NAME}` (`id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL, `name` TEXT NOT NULL, `primary_medium` TEXT NOT NULL, `created_at_epoch_millis` INTEGER NOT NULL)",
+        "fields": [
+          {
+            "fieldPath": "id",
+            "columnName": "id",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "name",
+            "columnName": "name",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "primaryMedium",
+            "columnName": "primary_medium",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "createdAtEpochMillis",
+            "columnName": "created_at_epoch_millis",
+            "affinity": "INTEGER",
+            "notNull": true
+          }
+        ],
+        "primaryKey": {
+          "autoGenerate": true,
+          "columnNames": [
+            "id"
+          ]
+        },
+        "indices": [
+          {
+            "name": "index_supply_points_primary_medium",
+            "unique": false,
+            "columnNames": [
+              "primary_medium"
+            ],
+            "orders": [],
+            "createSql": "CREATE INDEX IF NOT EXISTS `index_supply_points_primary_medium` ON `${TABLE_NAME}` (`primary_medium`)"
+          }
+        ]
+      },
+      {
+        "tableName": "meters",
+        "createSql": "CREATE TABLE IF NOT EXISTS `${TABLE_NAME}` (`id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL, `supply_point_id` INTEGER NOT NULL, `name` TEXT NOT NULL, `meter_type` TEXT NOT NULL, `meter_number` TEXT NOT NULL, `location` TEXT, `rollover_digits` INTEGER, `installed_on` TEXT, `removed_on` TEXT, `is_active` INTEGER NOT NULL, `created_at_epoch_millis` INTEGER NOT NULL, FOREIGN KEY(`supply_point_id`) REFERENCES `supply_points`(`id`) ON UPDATE NO ACTION ON DELETE CASCADE )",
+        "fields": [
+          {
+            "fieldPath": "id",
+            "columnName": "id",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "supplyPointId",
+            "columnName": "supply_point_id",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "name",
+            "columnName": "name",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "meterType",
+            "columnName": "meter_type",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "meterNumber",
+            "columnName": "meter_number",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "location",
+            "columnName": "location",
+            "affinity": "TEXT"
+          },
+          {
+            "fieldPath": "rolloverDigits",
+            "columnName": "rollover_digits",
+            "affinity": "INTEGER"
+          },
+          {
+            "fieldPath": "installedOn",
+            "columnName": "installed_on",
+            "affinity": "TEXT"
+          },
+          {
+            "fieldPath": "removedOn",
+            "columnName": "removed_on",
+            "affinity": "TEXT"
+          },
+          {
+            "fieldPath": "isActive",
+            "columnName": "is_active",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "createdAtEpochMillis",
+            "columnName": "created_at_epoch_millis",
+            "affinity": "INTEGER",
+            "notNull": true
+          }
+        ],
+        "primaryKey": {
+          "autoGenerate": true,
+          "columnNames": [
+            "id"
+          ]
+        },
+        "indices": [
+          {
+            "name": "index_meters_supply_point_id",
+            "unique": false,
+            "columnNames": [
+              "supply_point_id"
+            ],
+            "orders": [],
+            "createSql": "CREATE INDEX IF NOT EXISTS `index_meters_supply_point_id` ON `${TABLE_NAME}` (`supply_point_id`)"
+          },
+          {
+            "name": "index_meters_is_active",
+            "unique": false,
+            "columnNames": [
+              "is_active"
+            ],
+            "orders": [],
+            "createSql": "CREATE INDEX IF NOT EXISTS `index_meters_is_active` ON `${TABLE_NAME}` (`is_active`)"
+          },
+          {
+            "name": "index_meters_meter_type",
+            "unique": false,
+            "columnNames": [
+              "meter_type"
+            ],
+            "orders": [],
+            "createSql": "CREATE INDEX IF NOT EXISTS `index_meters_meter_type` ON `${TABLE_NAME}` (`meter_type`)"
+          }
+        ],
+        "foreignKeys": [
+          {
+            "table": "supply_points",
+            "onDelete": "CASCADE",
+            "onUpdate": "NO ACTION",
+            "columns": [
+              "supply_point_id"
+            ],
+            "referencedColumns": [
+              "id"
+            ]
+          }
+        ]
+      },
+      {
+        "tableName": "meter_registers",
+        "createSql": "CREATE TABLE IF NOT EXISTS `${TABLE_NAME}` (`id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL, `meter_id` INTEGER NOT NULL, `role` TEXT NOT NULL, `obis_code` TEXT, `medium` TEXT NOT NULL, `unit` TEXT NOT NULL, `rollover_digits` INTEGER, `sort_order` INTEGER NOT NULL, FOREIGN KEY(`meter_id`) REFERENCES `meters`(`id`) ON UPDATE NO ACTION ON DELETE CASCADE )",
+        "fields": [
+          {
+            "fieldPath": "id",
+            "columnName": "id",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "meterId",
+            "columnName": "meter_id",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "role",
+            "columnName": "role",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "obisCode",
+            "columnName": "obis_code",
+            "affinity": "TEXT"
+          },
+          {
+            "fieldPath": "medium",
+            "columnName": "medium",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "unit",
+            "columnName": "unit",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "rolloverDigits",
+            "columnName": "rollover_digits",
+            "affinity": "INTEGER"
+          },
+          {
+            "fieldPath": "sortOrder",
+            "columnName": "sort_order",
+            "affinity": "INTEGER",
+            "notNull": true
+          }
+        ],
+        "primaryKey": {
+          "autoGenerate": true,
+          "columnNames": [
+            "id"
+          ]
+        },
+        "indices": [
+          {
+            "name": "index_meter_registers_meter_id",
+            "unique": false,
+            "columnNames": [
+              "meter_id"
+            ],
+            "orders": [],
+            "createSql": "CREATE INDEX IF NOT EXISTS `index_meter_registers_meter_id` ON `${TABLE_NAME}` (`meter_id`)"
+          },
+          {
+            "name": "index_meter_registers_meter_id_role",
+            "unique": true,
+            "columnNames": [
+              "meter_id",
+              "role"
+            ],
+            "orders": [],
+            "createSql": "CREATE UNIQUE INDEX IF NOT EXISTS `index_meter_registers_meter_id_role` ON `${TABLE_NAME}` (`meter_id`, `role`)"
+          }
+        ],
+        "foreignKeys": [
+          {
+            "table": "meters",
+            "onDelete": "CASCADE",
+            "onUpdate": "NO ACTION",
+            "columns": [
+              "meter_id"
+            ],
+            "referencedColumns": [
+              "id"
+            ]
+          }
+        ]
+      },
+      {
+        "tableName": "readings",
+        "createSql": "CREATE TABLE IF NOT EXISTS `${TABLE_NAME}` (`id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL, `register_id` INTEGER NOT NULL, `reading_date` TEXT NOT NULL, `recorded_at_epoch_millis` INTEGER NOT NULL, `value` TEXT NOT NULL, `reading_kind` TEXT NOT NULL, `is_rollover` INTEGER NOT NULL, `note` TEXT, `reported_to_provider` INTEGER NOT NULL, `photo_path` TEXT, FOREIGN KEY(`register_id`) REFERENCES `meter_registers`(`id`) ON UPDATE NO ACTION ON DELETE CASCADE )",
+        "fields": [
+          {
+            "fieldPath": "id",
+            "columnName": "id",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "registerId",
+            "columnName": "register_id",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "readingDate",
+            "columnName": "reading_date",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "recordedAtEpochMillis",
+            "columnName": "recorded_at_epoch_millis",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "value",
+            "columnName": "value",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "readingKind",
+            "columnName": "reading_kind",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "isRollover",
+            "columnName": "is_rollover",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "note",
+            "columnName": "note",
+            "affinity": "TEXT"
+          },
+          {
+            "fieldPath": "reportedToProvider",
+            "columnName": "reported_to_provider",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "photoPath",
+            "columnName": "photo_path",
+            "affinity": "TEXT"
+          }
+        ],
+        "primaryKey": {
+          "autoGenerate": true,
+          "columnNames": [
+            "id"
+          ]
+        },
+        "indices": [
+          {
+            "name": "index_readings_register_id",
+            "unique": false,
+            "columnNames": [
+              "register_id"
+            ],
+            "orders": [],
+            "createSql": "CREATE INDEX IF NOT EXISTS `index_readings_register_id` ON `${TABLE_NAME}` (`register_id`)"
+          },
+          {
+            "name": "index_readings_register_id_reading_date_recorded_at_epoch_millis",
+            "unique": false,
+            "columnNames": [
+              "register_id",
+              "reading_date",
+              "recorded_at_epoch_millis"
+            ],
+            "orders": [],
+            "createSql": "CREATE INDEX IF NOT EXISTS `index_readings_register_id_reading_date_recorded_at_epoch_millis` ON `${TABLE_NAME}` (`register_id`, `reading_date`, `recorded_at_epoch_millis`)"
+          }
+        ],
+        "foreignKeys": [
+          {
+            "table": "meter_registers",
+            "onDelete": "CASCADE",
+            "onUpdate": "NO ACTION",
+            "columns": [
+              "register_id"
+            ],
+            "referencedColumns": [
+              "id"
+            ]
+          }
+        ]
+      },
+      {
+        "tableName": "meter_replacements",
+        "createSql": "CREATE TABLE IF NOT EXISTS `${TABLE_NAME}` (`id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL, `supply_point_id` INTEGER NOT NULL, `old_meter_id` INTEGER NOT NULL, `new_meter_id` INTEGER NOT NULL, `removed_on` TEXT NOT NULL, `installed_on` TEXT NOT NULL, `note` TEXT, FOREIGN KEY(`supply_point_id`) REFERENCES `supply_points`(`id`) ON UPDATE NO ACTION ON DELETE CASCADE , FOREIGN KEY(`old_meter_id`) REFERENCES `meters`(`id`) ON UPDATE NO ACTION ON DELETE CASCADE , FOREIGN KEY(`new_meter_id`) REFERENCES `meters`(`id`) ON UPDATE NO ACTION ON DELETE CASCADE )",
+        "fields": [
+          {
+            "fieldPath": "id",
+            "columnName": "id",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "supplyPointId",
+            "columnName": "supply_point_id",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "oldMeterId",
+            "columnName": "old_meter_id",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "newMeterId",
+            "columnName": "new_meter_id",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "removedOn",
+            "columnName": "removed_on",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "installedOn",
+            "columnName": "installed_on",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "note",
+            "columnName": "note",
+            "affinity": "TEXT"
+          }
+        ],
+        "primaryKey": {
+          "autoGenerate": true,
+          "columnNames": [
+            "id"
+          ]
+        },
+        "indices": [
+          {
+            "name": "index_meter_replacements_supply_point_id",
+            "unique": false,
+            "columnNames": [
+              "supply_point_id"
+            ],
+            "orders": [],
+            "createSql": "CREATE INDEX IF NOT EXISTS `index_meter_replacements_supply_point_id` ON `${TABLE_NAME}` (`supply_point_id`)"
+          },
+          {
+            "name": "index_meter_replacements_old_meter_id",
+            "unique": false,
+            "columnNames": [
+              "old_meter_id"
+            ],
+            "orders": [],
+            "createSql": "CREATE INDEX IF NOT EXISTS `index_meter_replacements_old_meter_id` ON `${TABLE_NAME}` (`old_meter_id`)"
+          },
+          {
+            "name": "index_meter_replacements_new_meter_id",
+            "unique": false,
+            "columnNames": [
+              "new_meter_id"
+            ],
+            "orders": [],
+            "createSql": "CREATE INDEX IF NOT EXISTS `index_meter_replacements_new_meter_id` ON `${TABLE_NAME}` (`new_meter_id`)"
+          }
+        ],
+        "foreignKeys": [
+          {
+            "table": "supply_points",
+            "onDelete": "CASCADE",
+            "onUpdate": "NO ACTION",
+            "columns": [
+              "supply_point_id"
+            ],
+            "referencedColumns": [
+              "id"
+            ]
+          },
+          {
+            "table": "meters",
+            "onDelete": "CASCADE",
+            "onUpdate": "NO ACTION",
+            "columns": [
+              "old_meter_id"
+            ],
+            "referencedColumns": [
+              "id"
+            ]
+          },
+          {
+            "table": "meters",
+            "onDelete": "CASCADE",
+            "onUpdate": "NO ACTION",
+            "columns": [
+              "new_meter_id"
+            ],
+            "referencedColumns": [
+              "id"
+            ]
+          }
+        ]
+      },
+      {
+        "tableName": "meter_replacement_registers",
+        "createSql": "CREATE TABLE IF NOT EXISTS `${TABLE_NAME}` (`id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL, `replacement_id` INTEGER NOT NULL, `old_register_id` INTEGER, `old_closing_reading_id` INTEGER, `old_closing_value` TEXT, `new_register_id` INTEGER, `new_opening_reading_id` INTEGER, `new_opening_value` TEXT, FOREIGN KEY(`replacement_id`) REFERENCES `meter_replacements`(`id`) ON UPDATE NO ACTION ON DELETE CASCADE , FOREIGN KEY(`old_register_id`) REFERENCES `meter_registers`(`id`) ON UPDATE NO ACTION ON DELETE SET NULL , FOREIGN KEY(`old_closing_reading_id`) REFERENCES `readings`(`id`) ON UPDATE NO ACTION ON DELETE SET NULL , FOREIGN KEY(`new_register_id`) REFERENCES `meter_registers`(`id`) ON UPDATE NO ACTION ON DELETE SET NULL , FOREIGN KEY(`new_opening_reading_id`) REFERENCES `readings`(`id`) ON UPDATE NO ACTION ON DELETE SET NULL )",
+        "fields": [
+          {
+            "fieldPath": "id",
+            "columnName": "id",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "replacementId",
+            "columnName": "replacement_id",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "oldRegisterId",
+            "columnName": "old_register_id",
+            "affinity": "INTEGER"
+          },
+          {
+            "fieldPath": "oldClosingReadingId",
+            "columnName": "old_closing_reading_id",
+            "affinity": "INTEGER"
+          },
+          {
+            "fieldPath": "oldClosingValue",
+            "columnName": "old_closing_value",
+            "affinity": "TEXT"
+          },
+          {
+            "fieldPath": "newRegisterId",
+            "columnName": "new_register_id",
+            "affinity": "INTEGER"
+          },
+          {
+            "fieldPath": "newOpeningReadingId",
+            "columnName": "new_opening_reading_id",
+            "affinity": "INTEGER"
+          },
+          {
+            "fieldPath": "newOpeningValue",
+            "columnName": "new_opening_value",
+            "affinity": "TEXT"
+          }
+        ],
+        "primaryKey": {
+          "autoGenerate": true,
+          "columnNames": [
+            "id"
+          ]
+        },
+        "indices": [
+          {
+            "name": "index_meter_replacement_registers_replacement_id",
+            "unique": false,
+            "columnNames": [
+              "replacement_id"
+            ],
+            "orders": [],
+            "createSql": "CREATE INDEX IF NOT EXISTS `index_meter_replacement_registers_replacement_id` ON `${TABLE_NAME}` (`replacement_id`)"
+          },
+          {
+            "name": "index_meter_replacement_registers_old_register_id",
+            "unique": false,
+            "columnNames": [
+              "old_register_id"
+            ],
+            "orders": [],
+            "createSql": "CREATE INDEX IF NOT EXISTS `index_meter_replacement_registers_old_register_id` ON `${TABLE_NAME}` (`old_register_id`)"
+          },
+          {
+            "name": "index_meter_replacement_registers_old_closing_reading_id",
+            "unique": false,
+            "columnNames": [
+              "old_closing_reading_id"
+            ],
+            "orders": [],
+            "createSql": "CREATE INDEX IF NOT EXISTS `index_meter_replacement_registers_old_closing_reading_id` ON `${TABLE_NAME}` (`old_closing_reading_id`)"
+          },
+          {
+            "name": "index_meter_replacement_registers_new_register_id",
+            "unique": false,
+            "columnNames": [
+              "new_register_id"
+            ],
+            "orders": [],
+            "createSql": "CREATE INDEX IF NOT EXISTS `index_meter_replacement_registers_new_register_id` ON `${TABLE_NAME}` (`new_register_id`)"
+          },
+          {
+            "name": "index_meter_replacement_registers_new_opening_reading_id",
+            "unique": false,
+            "columnNames": [
+              "new_opening_reading_id"
+            ],
+            "orders": [],
+            "createSql": "CREATE INDEX IF NOT EXISTS `index_meter_replacement_registers_new_opening_reading_id` ON `${TABLE_NAME}` (`new_opening_reading_id`)"
+          }
+        ],
+        "foreignKeys": [
+          {
+            "table": "meter_replacements",
+            "onDelete": "CASCADE",
+            "onUpdate": "NO ACTION",
+            "columns": [
+              "replacement_id"
+            ],
+            "referencedColumns": [
+              "id"
+            ]
+          },
+          {
+            "table": "meter_registers",
+            "onDelete": "SET NULL",
+            "onUpdate": "NO ACTION",
+            "columns": [
+              "old_register_id"
+            ],
+            "referencedColumns": [
+              "id"
+            ]
+          },
+          {
+            "table": "readings",
+            "onDelete": "SET NULL",
+            "onUpdate": "NO ACTION",
+            "columns": [
+              "old_closing_reading_id"
+            ],
+            "referencedColumns": [
+              "id"
+            ]
+          },
+          {
+            "table": "meter_registers",
+            "onDelete": "SET NULL",
+            "onUpdate": "NO ACTION",
+            "columns": [
+              "new_register_id"
+            ],
+            "referencedColumns": [
+              "id"
+            ]
+          },
+          {
+            "table": "readings",
+            "onDelete": "SET NULL",
+            "onUpdate": "NO ACTION",
+            "columns": [
+              "new_opening_reading_id"
+            ],
+            "referencedColumns": [
+              "id"
+            ]
+          }
+        ]
+      },
+      {
+        "tableName": "contracts",
+        "createSql": "CREATE TABLE IF NOT EXISTS `${TABLE_NAME}` (`id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL, `supply_point_id` INTEGER NOT NULL, `provider_name` TEXT NOT NULL, `tariff_name` TEXT NOT NULL, `contract_number` TEXT, `billing_cycle_start_month` INTEGER NOT NULL, `billing_cycle_start_day` INTEGER NOT NULL, `prepayment_months_per_year` INTEGER NOT NULL, `is_active` INTEGER NOT NULL, `notes` TEXT, `created_at_epoch_millis` INTEGER NOT NULL, FOREIGN KEY(`supply_point_id`) REFERENCES `supply_points`(`id`) ON UPDATE NO ACTION ON DELETE CASCADE )",
+        "fields": [
+          {
+            "fieldPath": "id",
+            "columnName": "id",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "supplyPointId",
+            "columnName": "supply_point_id",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "providerName",
+            "columnName": "provider_name",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "tariffName",
+            "columnName": "tariff_name",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "contractNumber",
+            "columnName": "contract_number",
+            "affinity": "TEXT"
+          },
+          {
+            "fieldPath": "billingCycleStartMonth",
+            "columnName": "billing_cycle_start_month",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "billingCycleStartDay",
+            "columnName": "billing_cycle_start_day",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "prepaymentMonthsPerYear",
+            "columnName": "prepayment_months_per_year",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "isActive",
+            "columnName": "is_active",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "notes",
+            "columnName": "notes",
+            "affinity": "TEXT"
+          },
+          {
+            "fieldPath": "createdAtEpochMillis",
+            "columnName": "created_at_epoch_millis",
+            "affinity": "INTEGER",
+            "notNull": true
+          }
+        ],
+        "primaryKey": {
+          "autoGenerate": true,
+          "columnNames": [
+            "id"
+          ]
+        },
+        "indices": [
+          {
+            "name": "index_contracts_supply_point_id",
+            "unique": false,
+            "columnNames": [
+              "supply_point_id"
+            ],
+            "orders": [],
+            "createSql": "CREATE INDEX IF NOT EXISTS `index_contracts_supply_point_id` ON `${TABLE_NAME}` (`supply_point_id`)"
+          },
+          {
+            "name": "index_contracts_is_active",
+            "unique": false,
+            "columnNames": [
+              "is_active"
+            ],
+            "orders": [],
+            "createSql": "CREATE INDEX IF NOT EXISTS `index_contracts_is_active` ON `${TABLE_NAME}` (`is_active`)"
+          }
+        ],
+        "foreignKeys": [
+          {
+            "table": "supply_points",
+            "onDelete": "CASCADE",
+            "onUpdate": "NO ACTION",
+            "columns": [
+              "supply_point_id"
+            ],
+            "referencedColumns": [
+              "id"
+            ]
+          }
+        ]
+      },
+      {
+        "tableName": "tariff_periods",
+        "createSql": "CREATE TABLE IF NOT EXISTS `${TABLE_NAME}` (`id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL, `contract_id` INTEGER NOT NULL, `valid_from` TEXT NOT NULL, `valid_until` TEXT, `base_price_eur_per_month` TEXT NOT NULL, `monthly_prepayment_eur` TEXT NOT NULL, `annual_bonus_eur` TEXT NOT NULL, `work_price_ct_per_kwh` TEXT, `work_price_ht_ct_per_kwh` TEXT, `work_price_nt_ct_per_kwh` TEXT, `feed_in_tariff_ct_per_kwh` TEXT, `gas_z_factor` TEXT, `gas_calorific_value_hs` TEXT, `water_price_eur_per_m3` TEXT, `wastewater_price_eur_per_m3` TEXT, `exclude_wastewater` INTEGER NOT NULL, FOREIGN KEY(`contract_id`) REFERENCES `contracts`(`id`) ON UPDATE NO ACTION ON DELETE CASCADE )",
+        "fields": [
+          {
+            "fieldPath": "id",
+            "columnName": "id",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "contractId",
+            "columnName": "contract_id",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "validFrom",
+            "columnName": "valid_from",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "validUntil",
+            "columnName": "valid_until",
+            "affinity": "TEXT"
+          },
+          {
+            "fieldPath": "basePriceEurPerMonth",
+            "columnName": "base_price_eur_per_month",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "monthlyPrepaymentEur",
+            "columnName": "monthly_prepayment_eur",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "annualBonusEur",
+            "columnName": "annual_bonus_eur",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "workPriceCtPerKwh",
+            "columnName": "work_price_ct_per_kwh",
+            "affinity": "TEXT"
+          },
+          {
+            "fieldPath": "workPriceHtCtPerKwh",
+            "columnName": "work_price_ht_ct_per_kwh",
+            "affinity": "TEXT"
+          },
+          {
+            "fieldPath": "workPriceNtCtPerKwh",
+            "columnName": "work_price_nt_ct_per_kwh",
+            "affinity": "TEXT"
+          },
+          {
+            "fieldPath": "feedInTariffCtPerKwh",
+            "columnName": "feed_in_tariff_ct_per_kwh",
+            "affinity": "TEXT"
+          },
+          {
+            "fieldPath": "gasZFactor",
+            "columnName": "gas_z_factor",
+            "affinity": "TEXT"
+          },
+          {
+            "fieldPath": "gasCalorificValueHs",
+            "columnName": "gas_calorific_value_hs",
+            "affinity": "TEXT"
+          },
+          {
+            "fieldPath": "waterPriceEurPerM3",
+            "columnName": "water_price_eur_per_m3",
+            "affinity": "TEXT"
+          },
+          {
+            "fieldPath": "wastewaterPriceEurPerM3",
+            "columnName": "wastewater_price_eur_per_m3",
+            "affinity": "TEXT"
+          },
+          {
+            "fieldPath": "excludeWastewater",
+            "columnName": "exclude_wastewater",
+            "affinity": "INTEGER",
+            "notNull": true
+          }
+        ],
+        "primaryKey": {
+          "autoGenerate": true,
+          "columnNames": [
+            "id"
+          ]
+        },
+        "indices": [
+          {
+            "name": "index_tariff_periods_contract_id",
+            "unique": false,
+            "columnNames": [
+              "contract_id"
+            ],
+            "orders": [],
+            "createSql": "CREATE INDEX IF NOT EXISTS `index_tariff_periods_contract_id` ON `${TABLE_NAME}` (`contract_id`)"
+          },
+          {
+            "name": "index_tariff_periods_contract_id_valid_from_valid_until",
+            "unique": false,
+            "columnNames": [
+              "contract_id",
+              "valid_from",
+              "valid_until"
+            ],
+            "orders": [],
+            "createSql": "CREATE INDEX IF NOT EXISTS `index_tariff_periods_contract_id_valid_from_valid_until` ON `${TABLE_NAME}` (`contract_id`, `valid_from`, `valid_until`)"
+          }
+        ],
+        "foreignKeys": [
+          {
+            "table": "contracts",
+            "onDelete": "CASCADE",
+            "onUpdate": "NO ACTION",
+            "columns": [
+              "contract_id"
+            ],
+            "referencedColumns": [
+              "id"
+            ]
+          }
+        ]
+      }
+    ],
+    "setupQueries": [
+      "CREATE TABLE IF NOT EXISTS room_master_table (id INTEGER PRIMARY KEY,identity_hash TEXT)",
+      "INSERT OR REPLACE INTO room_master_table (id,identity_hash) VALUES(42, 'a68a976b0f9cb0c321f0a088e1fbaa86')"
+    ]
+  }
+}

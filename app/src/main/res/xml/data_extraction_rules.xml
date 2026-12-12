@@ -1,0 +1,20 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+    Android 12+ (API 31+) data extraction rules.
+    Explicitly excludes Tink Keystore keyset preferences and encrypted Home Assistant token storage
+    from both cloud backup and device-to-device transfer (in addition to allowBackup="false").
+-->
+<data-extraction-rules>
+    <cloud-backup>
+        <exclude domain="sharedpref" path="meterpulse_ha_keyset_prefs.xml" />
+        <exclude domain="file" path="ha_secrets/" />
+        <exclude domain="file" path="datastore/meterpulse_ha_config.preferences_pb" />
+        <exclude domain="root" path="." />
+    </cloud-backup>
+    <device-transfer>
+        <exclude domain="sharedpref" path="meterpulse_ha_keyset_prefs.xml" />
+        <exclude domain="file" path="ha_secrets/" />
+        <exclude domain="file" path="datastore/meterpulse_ha_config.preferences_pb" />
+        <exclude domain="root" path="." />
+    </device-transfer>
+</data-extraction-rules>

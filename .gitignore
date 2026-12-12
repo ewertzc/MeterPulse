@@ -1,0 +1,34 @@
+# Android / Gradle
+local.properties
+.gradle/
+**/build/
+captures/
+.cxx/
+.kotlin/
+*.apk
+*.ap_
+*.aab
+*.dex
+*.class
+*.hprof
+
+# Keystores & Signing
+*.jks
+*.keystore
+*.p12
+keystore.properties
+
+# Secrets & Environment
+.env
+.env.*
+
+# IDE & OS
+.idea/
+*.iml
+.DS_Store
+Thumbs.db
+
+# Local QA Screenshots & Temp Artifacts
+qa_*.png
+qa_*.json
+*.tmp
