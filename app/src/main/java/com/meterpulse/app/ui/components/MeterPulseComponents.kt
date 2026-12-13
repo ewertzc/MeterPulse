@@ -23,15 +23,18 @@ import androidx.compose.material.icons.rounded.SolarPower
 import androidx.compose.material.icons.rounded.Thermostat
 import androidx.compose.material.icons.rounded.WarningAmber
 import androidx.compose.material.icons.rounded.WaterDrop
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.DatePicker
+import androidx.compose.material3.DatePickerDefaults
 import androidx.compose.material3.DatePickerDialog
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedCard
+import androidx.compose.material3.SelectableDates
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -49,6 +52,8 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.meterpulse.app.R
+import com.meterpulse.app.domain.math.OutlierAssessment
+import com.meterpulse.app.domain.math.OutlierLevel
 import com.meterpulse.app.domain.math.PlausibilityFinding
 import com.meterpulse.app.domain.math.PlausibilitySeverity
 import com.meterpulse.app.domain.math.PrepaymentTrafficLight
@@ -247,70 +252,115 @@ fun DateSelectorField(
     modifier: Modifier = Modifier,
     placeholder: String? = null,
     onClear: (() -> Unit)? = null,
+    maxDate: LocalDate? = null,
+    initialPickerDate: LocalDate? = null,
+    errorText: String? = null,
 ) {
     var showPicker by remember { mutableStateOf(false) }
     val resolvedPlaceholder = placeholder ?: stringResource(R.string.date_picker_placeholder)
+    val borderColor = if (errorText != null) {
+        MaterialTheme.colorScheme.error
+    } else {
+        MaterialTheme.colorScheme.outlineVariant
+    }
 
-    OutlinedCard(
-        modifier = modifier
-            .fillMaxWidth()
-            .defaultMinSize(minHeight = 52.dp)
-            .clickable { showPicker = true },
-        shape = RoundedCornerShape(14.dp),
-        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
-        colors = CardDefaults.outlinedCardColors(containerColor = MaterialTheme.colorScheme.surface),
+    Column(
+        modifier = modifier.fillMaxWidth(),
+        verticalArrangement = Arrangement.spacedBy(4.dp),
     ) {
-        Row(
+        OutlinedCard(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 14.dp, vertical = 10.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.SpaceBetween,
+                .defaultMinSize(minHeight = 52.dp)
+                .clickable { showPicker = true },
+            shape = RoundedCornerShape(14.dp),
+            border = BorderStroke(1.dp, borderColor),
+            colors = CardDefaults.outlinedCardColors(containerColor = MaterialTheme.colorScheme.surface),
         ) {
-            Column(
-                modifier = Modifier.weight(1f),
-                verticalArrangement = Arrangement.spacedBy(2.dp),
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 14.dp, vertical = 10.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween,
             ) {
-                Text(
-                    text = label,
-                    style = MaterialTheme.typography.labelSmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-                Text(
-                    text = date?.let { GermanNumberFormat.formatDate(it) } ?: resolvedPlaceholder,
-                    style = MaterialTheme.typography.bodyLarge,
-                    color = if (date != null) {
-                        MaterialTheme.colorScheme.onSurface
-                    } else {
-                        MaterialTheme.colorScheme.onSurfaceVariant
-                    },
-                )
-            }
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                if (onClear != null && date != null) {
-                    TextButton(
-                        onClick = onClear,
-                        modifier = Modifier.defaultMinSize(minWidth = 48.dp, minHeight = 48.dp),
-                    ) {
-                        Text(text = stringResource(R.string.common_open))
-                    }
+                Column(
+                    modifier = Modifier.weight(1f),
+                    verticalArrangement = Arrangement.spacedBy(2.dp),
+                ) {
+                    Text(
+                        text = label,
+                        style = MaterialTheme.typography.labelSmall,
+                        color = if (errorText != null) {
+                            MaterialTheme.colorScheme.error
+                        } else {
+                            MaterialTheme.colorScheme.onSurfaceVariant
+                        },
+                    )
+                    Text(
+                        text = date?.let { GermanNumberFormat.formatDate(it) } ?: resolvedPlaceholder,
+                        style = MaterialTheme.typography.bodyLarge.withTabularNumerals(),
+                        color = if (date != null) {
+                            MaterialTheme.colorScheme.onSurface
+                        } else {
+                            MaterialTheme.colorScheme.onSurfaceVariant
+                        },
+                    )
                 }
-                Icon(
-                    imageVector = Icons.Rounded.CalendarToday,
-                    contentDescription = stringResource(R.string.date_picker_select_cd, label),
-                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                    modifier = Modifier.size(20.dp),
-                )
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    if (onClear != null && date != null) {
+                        TextButton(
+                            onClick = onClear,
+                            modifier = Modifier.defaultMinSize(minWidth = 48.dp, minHeight = 48.dp),
+                        ) {
+                            Text(text = stringResource(R.string.common_open))
+                        }
+                    }
+                    Icon(
+                        imageVector = Icons.Rounded.CalendarToday,
+                        contentDescription = stringResource(R.string.date_picker_select_cd, label),
+                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.size(20.dp),
+                    )
+                }
             }
+        }
+        if (errorText != null) {
+            Text(
+                text = errorText,
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.error,
+                modifier = Modifier.padding(start = 12.dp),
+            )
         }
     }
 
     if (showPicker) {
-        val initialMillis = (date ?: LocalDate.now())
+        val rawInitial = date ?: initialPickerDate ?: LocalDate.now()
+        val boundedInitial = if (maxDate != null && rawInitial.isAfter(maxDate)) maxDate else rawInitial
+        val initialMillis = boundedInitial
             .atStartOfDay(ZoneOffset.UTC)
             .toInstant()
             .toEpochMilli()
-        val pickerState = rememberDatePickerState(initialSelectedDateMillis = initialMillis)
+        val selectableDates = remember(maxDate) {
+            if (maxDate == null) {
+                DatePickerDefaults.AllDates
+            } else {
+                val maxMillisUtc = maxDate
+                    .atStartOfDay(ZoneOffset.UTC)
+                    .toInstant()
+                    .toEpochMilli()
+                val maxYear = maxDate.year
+                object : SelectableDates {
+                    override fun isSelectableDate(utcTimeMillis: Long): Boolean = utcTimeMillis <= maxMillisUtc
+                    override fun isSelectableYear(year: Int): Boolean = year <= maxYear
+                }
+            }
+        }
+        val pickerState = rememberDatePickerState(
+            initialSelectedDateMillis = initialMillis,
+            selectableDates = selectableDates,
+        )
         DatePickerDialog(
             onDismissRequest = { showPicker = false },
             confirmButton = {
@@ -493,4 +543,143 @@ fun formatPlausibilityFinding(
 
     is PlausibilityFinding.ZeroConsumption ->
         stringResource(R.string.plausibility_zero_consumption, finding.daysSincePrevious)
+}
+
+@Composable
+fun OutlierPreSaveConfirmationDialog(
+    outliers: List<OutlierAssessment>,
+    showRegisterRole: Boolean,
+    onCorrect: () -> Unit,
+    onSaveAnyway: () -> Unit,
+) {
+    if (outliers.isEmpty()) return
+    val semantic = MeterPulseThemeTokens.semanticColors
+    val perDaySuffix = stringResource(R.string.unit_per_day)
+    val isExtreme = outliers.any { it.level == OutlierLevel.EXTREME_JUMP }
+
+    AlertDialog(
+        onDismissRequest = onCorrect,
+        icon = {
+            Icon(
+                imageVector = Icons.Rounded.WarningAmber,
+                contentDescription = null,
+                tint = if (isExtreme) semantic.balanceDeficit else semantic.balanceOnTrack,
+            )
+        },
+        title = {
+            Text(
+                text = stringResource(
+                    if (isExtreme) {
+                        R.string.outlier_dialog_title_extreme
+                    } else {
+                        R.string.outlier_dialog_title_high
+                    },
+                ),
+            )
+        },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                outliers.forEach { outlier ->
+                    val currentRate = GermanNumberFormat.formatDailyAverage(
+                        value = outlier.candidateDailyRate,
+                        unit = outlier.unit,
+                        perDaySuffix = perDaySuffix,
+                    ).removePrefix("Ø ")
+                    val medianRate = GermanNumberFormat.formatDailyAverage(
+                        value = outlier.baselineMedianDailyRate,
+                        unit = outlier.unit,
+                        perDaySuffix = perDaySuffix,
+                    )
+                    val comparisonLine = stringResource(
+                        R.string.outlier_dialog_comparison_line,
+                        currentRate,
+                        medianRate,
+                        outlier.percentAboveBaseline,
+                    )
+                    val fullLine = if (showRegisterRole) {
+                        "${stringResource(outlier.registerRole.labelRes())}: $comparisonLine"
+                    } else {
+                        comparisonLine
+                    }
+                    Text(
+                        text = fullLine,
+                        style = MaterialTheme.typography.bodyMedium.withTabularNumerals(),
+                        color = MaterialTheme.colorScheme.onSurface,
+                    )
+                }
+                Text(
+                    text = stringResource(R.string.outlier_dialog_neutral_question),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+        },
+        confirmButton = {
+            TextButton(onClick = onSaveAnyway) {
+                Text(stringResource(R.string.outlier_dialog_save_anyway))
+            }
+        },
+        dismissButton = {
+            FilledTonalButton(onClick = onCorrect) {
+                Text(stringResource(R.string.outlier_dialog_correct))
+            }
+        },
+    )
+}
+
+@Composable
+fun OutlierInfoDialog(
+    meterName: String,
+    outlier: OutlierAssessment,
+    onDismiss: () -> Unit,
+) {
+    val semantic = MeterPulseThemeTokens.semanticColors
+    val perDaySuffix = stringResource(R.string.unit_per_day)
+    val isExtreme = outlier.level == OutlierLevel.EXTREME_JUMP
+    val currentRate = GermanNumberFormat.formatDailyAverage(
+        value = outlier.candidateDailyRate,
+        unit = outlier.unit,
+        perDaySuffix = perDaySuffix,
+    ).removePrefix("Ø ")
+    val medianRate = GermanNumberFormat.formatDailyAverage(
+        value = outlier.baselineMedianDailyRate,
+        unit = outlier.unit,
+        perDaySuffix = perDaySuffix,
+    )
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        icon = {
+            Icon(
+                imageVector = Icons.Rounded.WarningAmber,
+                contentDescription = null,
+                tint = if (isExtreme) semantic.balanceDeficit else semantic.balanceOnTrack,
+            )
+        },
+        title = { Text(text = meterName) },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text(
+                    text = stringResource(
+                        R.string.outlier_dialog_comparison_line,
+                        currentRate,
+                        medianRate,
+                        outlier.percentAboveBaseline,
+                    ),
+                    style = MaterialTheme.typography.bodyMedium.withTabularNumerals(),
+                    color = MaterialTheme.colorScheme.onSurface,
+                )
+                Text(
+                    text = stringResource(R.string.outlier_badge_info_body),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+        },
+        confirmButton = {
+            TextButton(onClick = onDismiss) {
+                Text(stringResource(R.string.common_close))
+            }
+        },
+    )
 }

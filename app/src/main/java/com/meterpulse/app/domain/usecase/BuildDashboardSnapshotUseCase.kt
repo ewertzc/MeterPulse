@@ -2,9 +2,11 @@ package com.meterpulse.app.domain.usecase
 
 import com.meterpulse.app.domain.math.BonusAllocationMode
 import com.meterpulse.app.domain.math.ConsumptionInterpolator
+import com.meterpulse.app.domain.math.ConsumptionOutlierDetector
 import com.meterpulse.app.domain.math.ConsumptionTimeline
 import com.meterpulse.app.domain.math.DateRange
 import com.meterpulse.app.domain.math.DomainMathConfig
+import com.meterpulse.app.domain.math.OutlierAssessment
 import com.meterpulse.app.domain.math.PeriodCostResult
 import com.meterpulse.app.domain.math.PrepaymentProjectionEngine
 import com.meterpulse.app.domain.math.PrepaymentProjectionResult
@@ -72,6 +74,7 @@ data class MeterCardSummary(
     val observedPeriodCost: PeriodCostResult?,
     val readingCount: Int,
     val sparkline: MeterSparklineData = MeterSparklineData(),
+    val latestOutlier: OutlierAssessment? = null,
 )
 
 data class ContractAmpelItem(
@@ -228,6 +231,21 @@ object BuildDashboardSnapshotUseCase {
                 readingsByRegisterId[reg.id]?.size ?: 0
             }
 
+            // Evaluate each register strictly against its own role timeline; pick the most severe outlier.
+            val latestOutlier = activeMeter.registers
+                .mapNotNull { reg ->
+                    val roleTimeline = timelinesByRole[reg.role] ?: return@mapNotNull null
+                    ConsumptionOutlierDetector.evaluateLatestInterval(
+                        timeline = roleTimeline,
+                        registerRole = reg.role,
+                    )
+                }
+                .sortedWith(
+                    compareByDescending<OutlierAssessment> { it.level.ordinal }
+                        .thenByDescending { it.percentAboveBaseline },
+                )
+                .firstOrNull()
+
             MeterCardSummary(
                 meterWithRegisters = activeMeter,
                 registerSummaries = registerSummaries,
@@ -237,6 +255,7 @@ object BuildDashboardSnapshotUseCase {
                 observedPeriodCost = observedPeriodCost,
                 readingCount = meterReadingCount,
                 sparkline = sparkline,
+                latestOutlier = latestOutlier,
             )
         }
 

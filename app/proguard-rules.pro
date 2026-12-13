@@ -75,5 +75,16 @@
 # ---- Vico Compose Charts ----
 -keep class com.patrykandpatrick.vico.** { *; }
 
+# ---- Jetpack Glance Homescreen Widget (R8 Full Mode safety) ----
+-keep class com.meterpulse.app.data.widget.** { *; }
+-keep class * extends androidx.glance.appwidget.GlanceAppWidgetReceiver {
+    public <init>();
+}
+-keep class * implements androidx.glance.appwidget.action.ActionCallback {
+    public <init>();
+}
+-keep class androidx.glance.appwidget.proto.** { *; }
+-keep class * extends androidx.glance.appwidget.protobuf.GeneratedMessageLite { *; }
+
 # ---- Compile-time-only J2ObjC annotation referenced by Guava (CameraX/Tink/ML Kit transitive) ----
 -dontwarn com.google.j2objc.annotations.RetainedWith

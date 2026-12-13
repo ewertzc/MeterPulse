@@ -9,6 +9,7 @@ import com.meterpulse.app.domain.model.Contract
 import com.meterpulse.app.domain.model.ContractWithPeriods
 import com.meterpulse.app.domain.model.TariffPeriod
 import com.meterpulse.app.domain.repository.ContractRepository
+import com.meterpulse.app.domain.widget.WidgetRefresher
 import javax.inject.Inject
 import javax.inject.Singleton
 import kotlinx.coroutines.flow.Flow
@@ -18,6 +19,7 @@ import kotlinx.coroutines.flow.map
 class RoomContractRepository @Inject constructor(
     private val database: MeterPulseDatabase,
     private val contractDao: ContractDao,
+    private val widgetRefresher: WidgetRefresher,
 ) : ContractRepository {
 
     override fun observeAllContractsWithPeriods(): Flow<List<ContractWithPeriods>> =
@@ -34,11 +36,13 @@ class RoomContractRepository @Inject constructor(
 
     override suspend fun upsertContract(contract: Contract): Long {
         val result = contractDao.upsertContract(contract.toEntity())
+        widgetRefresher.requestRefresh()
         return if (result == -1L) contract.id else result
     }
 
     override suspend fun upsertTariffPeriod(tariffPeriod: TariffPeriod): Long {
         val result = contractDao.upsertTariffPeriod(tariffPeriod.toEntity())
+        widgetRefresher.requestRefresh()
         return if (result == -1L) tariffPeriod.id else result
     }
 
@@ -55,13 +59,15 @@ class RoomContractRepository @Inject constructor(
             )
         }
         resolvedContractId
-    }
+    }.also { widgetRefresher.requestRefresh() }
 
     override suspend fun deleteTariffPeriod(tariffPeriodId: Long) {
         contractDao.deleteTariffPeriodById(tariffPeriodId)
+        widgetRefresher.requestRefresh()
     }
 
     override suspend fun deleteContract(contractId: Long) {
         contractDao.deleteContractById(contractId)
+        widgetRefresher.requestRefresh()
     }
 }

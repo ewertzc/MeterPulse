@@ -22,6 +22,7 @@ import com.meterpulse.app.domain.model.ReadingKind
 import com.meterpulse.app.domain.model.RegisterRole
 import com.meterpulse.app.domain.model.SupplyPoint
 import com.meterpulse.app.domain.repository.MeterRepository
+import com.meterpulse.app.domain.widget.WidgetRefresher
 import java.time.LocalDate
 import javax.inject.Inject
 import javax.inject.Singleton
@@ -33,6 +34,7 @@ class RoomMeterRepository @Inject constructor(
     private val database: MeterPulseDatabase,
     private val meterDao: MeterDao,
     private val readingDao: ReadingDao,
+    private val widgetRefresher: WidgetRefresher,
 ) : MeterRepository {
 
     override fun observeActiveMetersWithRegisters(): Flow<List<MeterWithRegisters>> =
@@ -104,14 +106,16 @@ class RoomMeterRepository @Inject constructor(
             meter = meterEntity.copy(id = meterId).toDomain(),
             registers = savedRegisters,
         )
-    }
+    }.also { widgetRefresher.requestRefresh() }
 
     override suspend fun updateMeter(meter: Meter) {
         meterDao.updateMeter(meter.toEntity())
+        widgetRefresher.requestRefresh()
     }
 
     override suspend fun archiveMeter(meterId: Long, removedOn: LocalDate?) {
         meterDao.archiveMeter(meterId = meterId, removedOn = removedOn)
+        widgetRefresher.requestRefresh()
     }
 
     override suspend fun replaceMeter(request: MeterReplacementRequest): MeterReplacement =
@@ -236,7 +240,7 @@ class RoomMeterRepository @Inject constructor(
                 note = request.note,
                 registerLinks = domainLinks,
             )
-        }
+        }.also { widgetRefresher.requestRefresh() }
 
     override suspend fun deleteArchivedMeter(meterId: Long): List<String> =
         database.withTransaction {
@@ -252,9 +256,10 @@ class RoomMeterRepository @Inject constructor(
                 meterDao.deleteMeterById(meterId)
             }
             candidatePhotoPaths
-        }
+        }.also { widgetRefresher.requestRefresh() }
 
     override suspend fun deleteSupplyPoint(supplyPointId: Long) {
         meterDao.deleteSupplyPointById(supplyPointId)
+        widgetRefresher.requestRefresh()
     }
 }

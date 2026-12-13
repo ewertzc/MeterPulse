@@ -7,8 +7,6 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.geometry.Rect
-import androidx.compose.ui.geometry.RoundRect
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
@@ -16,13 +14,10 @@ import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.drawscope.Stroke
-import androidx.compose.ui.graphics.drawscope.clipPath
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
-import com.meterpulse.app.domain.usecase.CostMixSegment
-import com.meterpulse.app.ui.theme.MeterPulseThemeTokens
 
 /**
  * Lightweight native Jetpack Compose Canvas sparkline for 2–12 monthly consumption points.
@@ -136,84 +131,6 @@ fun MeterSparkline(
             radius = innerRadius,
             center = lastPoint,
         )
-    }
-}
-
-/**
- * Full-width horizontal stacked cost-mix bar rendered in fixed semantic medium colors
- * with clean rounded ends and subtle gaps between segments.
- */
-@Composable
-fun StackedCostMixBar(
-    segments: List<CostMixSegment>,
-    trackColor: Color,
-    contentDescriptionText: String,
-    modifier: Modifier = Modifier,
-    height: Dp = 13.dp,
-    segmentGap: Dp = 2.5.dp,
-) {
-    val validSegments = segments.filter { it.shareFraction.isFinite() && it.shareFraction > 0f }
-    if (validSegments.isEmpty()) return
-
-    val semantic = MeterPulseThemeTokens.semanticColors
-    val segmentColors = validSegments.map { semantic.forMedium(it.medium).accent }
-
-    Canvas(
-        modifier = modifier
-            .fillMaxWidth()
-            .height(height)
-            .semantics { contentDescription = contentDescriptionText },
-    ) {
-        val w = size.width
-        val h = size.height
-        if (w <= 0f || h <= 0f) return@Canvas
-
-        val radius = h * 0.5f
-        val clipRoundPath = Path().apply {
-            addRoundRect(
-                RoundRect(
-                    rect = Rect(Offset.Zero, Size(w, h)),
-                    cornerRadius = CornerRadius(radius, radius),
-                ),
-            )
-        }
-
-        // Neutral rounded backdrop track
-        drawRoundRect(
-            color = trackColor,
-            topLeft = Offset.Zero,
-            size = Size(w, h),
-            cornerRadius = CornerRadius(radius, radius),
-        )
-
-        val totalShare = validSegments.sumOf { it.shareFraction.toDouble() }.toFloat()
-        if (totalShare <= 0f) return@Canvas
-
-        val gapPx = if (validSegments.size > 1) segmentGap.toPx() else 0f
-        val totalGaps = gapPx * (validSegments.size - 1)
-        val usableWidth = (w - totalGaps).coerceAtLeast(1f)
-        val innerRadius = 2.5.dp.toPx().coerceAtMost(radius)
-
-        clipPath(clipRoundPath) {
-            var cursorX = 0f
-            validSegments.forEachIndexed { index, seg ->
-                val rawWidth = usableWidth * (seg.shareFraction / totalShare)
-                val segWidth = if (index == validSegments.lastIndex) {
-                    (w - cursorX).coerceAtLeast(0f)
-                } else {
-                    rawWidth.coerceAtLeast(2.dp.toPx().coerceAtMost(usableWidth))
-                }
-                if (segWidth > 0f) {
-                    drawRoundRect(
-                        color = segmentColors[index],
-                        topLeft = Offset(cursorX, 0f),
-                        size = Size(segWidth, h),
-                        cornerRadius = CornerRadius(innerRadius, innerRadius),
-                    )
-                }
-                cursorX += segWidth + gapPx
-            }
-        }
     }
 }
 

@@ -41,6 +41,12 @@ sealed interface MeterPulseDestination {
 
     @Serializable
     data object HomeAssistant : MeterPulseDestination
+
+    @Serializable
+    data object ProviderReport : MeterPulseDestination
+
+    @Serializable
+    data class TariffSimulator(val contractId: Long) : MeterPulseDestination
 }
 
 data class TopLevelTab(

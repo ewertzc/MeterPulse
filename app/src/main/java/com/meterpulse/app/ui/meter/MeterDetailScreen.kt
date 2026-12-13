@@ -75,6 +75,7 @@ import androidx.compose.ui.unit.dp
 import androidx.hilt.lifecycle.viewmodel.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.meterpulse.app.R
+import com.meterpulse.app.domain.math.InstallationDateError
 import com.meterpulse.app.domain.model.MeterType
 import com.meterpulse.app.domain.model.MeterWithRegisters
 import com.meterpulse.app.domain.model.ReadingKind
@@ -84,10 +85,12 @@ import com.meterpulse.app.ui.common.labelRes
 import com.meterpulse.app.ui.components.DateSelectorField
 import com.meterpulse.app.ui.components.MediumSemanticBadge
 import com.meterpulse.app.ui.components.MeterPulseCard
+import com.meterpulse.app.ui.components.OutlierPreSaveConfirmationDialog
 import com.meterpulse.app.ui.components.PlausibilityFindingsBanner
 import com.meterpulse.app.ui.ocr.ProofPhotoViewerDialog
 import com.meterpulse.app.ui.theme.MeterPulseThemeTokens
 import com.meterpulse.app.ui.theme.withTabularNumerals
+import java.time.LocalDate
 
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 @Composable
@@ -334,8 +337,16 @@ fun MeterDetailScreen(
             onRolloverToggle = viewModel::updateEditReadingRollover,
             onNoteChange = viewModel::updateEditReadingNote,
             onReportedToggle = viewModel::updateEditReadingReported,
-            onSave = viewModel::saveEditedReading,
+            onSave = { viewModel.saveEditedReading() },
         )
+        sheet.pendingOutlier?.let { outlier ->
+            OutlierPreSaveConfirmationDialog(
+                outliers = listOf(outlier),
+                showRegisterRole = (uiState.meterWithRegisters?.registers?.size ?: 1) > 1,
+                onCorrect = viewModel::dismissEditReadingOutlierDialog,
+                onSaveAnyway = viewModel::confirmEditReadingSaveDespiteOutlier,
+            )
+        }
     }
 
     // Delete Reading Confirmation Dialog
@@ -374,6 +385,8 @@ fun MeterDetailScreen(
             onNumberChange = viewModel::updateEditMeterNumber,
             onLocationChange = viewModel::updateEditMeterLocation,
             onRolloverChange = viewModel::updateEditMeterRollover,
+            onInstalledOnChange = viewModel::updateEditMeterInstalledOn,
+            onApplyEarliestReadingDate = viewModel::applyEarliestReadingAsInstalledOn,
             onSave = viewModel::saveEditedMeter,
         )
     }
@@ -755,6 +768,8 @@ private fun EditMeterSheet(
     onNumberChange: (String) -> Unit,
     onLocationChange: (String) -> Unit,
     onRolloverChange: (String) -> Unit,
+    onInstalledOnChange: (LocalDate) -> Unit,
+    onApplyEarliestReadingDate: () -> Unit,
     onSave: () -> Unit,
 ) {
     val modalState = rememberBottomSheetState(
@@ -829,9 +844,88 @@ private fun EditMeterSheet(
                 shape = RoundedCornerShape(14.dp),
                 modifier = Modifier.fillMaxWidth(),
             )
+
+            val dateErrorText = when (val err = sheet.dateValidation.error) {
+                is InstallationDateError.FutureDate ->
+                    stringResource(R.string.meter_installed_on_err_future)
+                is InstallationDateError.AfterRemovalDate ->
+                    stringResource(
+                        R.string.meter_installed_on_err_after_removal,
+                        GermanNumberFormat.formatDate(err.removedOn),
+                    )
+                null -> null
+            }
+
+            DateSelectorField(
+                label = stringResource(R.string.meter_form_installed_on_label),
+                date = sheet.installedOn,
+                onDateSelected = onInstalledOnChange,
+                maxDate = sheet.maxSelectableDate,
+                initialPickerDate = sheet.initialPickerDate,
+                errorText = dateErrorText,
+            )
+
+            // Non-blocking comfort hint when historical readings predate installation date
+            sheet.dateValidation.earliestReadingBeforeInstalledOn?.let { earliestDate ->
+                val formattedEarliest = GermanNumberFormat.formatDate(earliestDate)
+                val semantic = MeterPulseThemeTokens.semanticColors
+                Surface(
+                    modifier = Modifier.fillMaxWidth(),
+                    shape = RoundedCornerShape(14.dp),
+                    color = semantic.balanceOnTrackContainer,
+                ) {
+                    Column(
+                        modifier = Modifier.padding(12.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        Text(
+                            text = stringResource(
+                                R.string.meter_installed_on_hint_earliest_reading,
+                                formattedEarliest,
+                            ),
+                            style = MaterialTheme.typography.bodySmall.withTabularNumerals(),
+                            color = MaterialTheme.colorScheme.onSurface,
+                        )
+                        FilledTonalButton(
+                            onClick = onApplyEarliestReadingDate,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .defaultMinSize(minHeight = 48.dp),
+                        ) {
+                            Text(
+                                text = stringResource(
+                                    R.string.meter_installed_on_set_to_date,
+                                    formattedEarliest,
+                                ),
+                            )
+                        }
+                    }
+                }
+            }
+
+            // Non-blocking warning when installation date precedes a replaced predecessor's removal date
+            sheet.dateValidation.predecessorRemovedOnConflict?.let { predRemoved ->
+                val semantic = MeterPulseThemeTokens.semanticColors
+                Surface(
+                    modifier = Modifier.fillMaxWidth(),
+                    shape = RoundedCornerShape(14.dp),
+                    color = semantic.balanceOnTrackContainer,
+                ) {
+                    Text(
+                        text = stringResource(
+                            R.string.meter_installed_on_hint_predecessor_conflict,
+                            GermanNumberFormat.formatDate(predRemoved),
+                        ),
+                        style = MaterialTheme.typography.bodySmall.withTabularNumerals(),
+                        color = MaterialTheme.colorScheme.onSurface,
+                        modifier = Modifier.padding(12.dp),
+                    )
+                }
+            }
+
             Button(
                 onClick = onSave,
-                enabled = !sheet.isSaving,
+                enabled = !sheet.isSaving && sheet.dateValidation.isValid,
                 modifier = Modifier
                     .fillMaxWidth()
                     .defaultMinSize(minHeight = 52.dp),

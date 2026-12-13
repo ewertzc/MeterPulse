@@ -11,6 +11,7 @@ import androidx.datastore.preferences.preferencesDataStore
 import com.meterpulse.app.domain.model.ThemeMode
 import com.meterpulse.app.domain.model.ThemePreferences
 import com.meterpulse.app.domain.repository.ThemePreferencesRepository
+import com.meterpulse.app.domain.widget.WidgetRefresher
 import dagger.hilt.android.qualifiers.ApplicationContext
 import java.io.IOException
 import javax.inject.Inject
@@ -26,6 +27,7 @@ private val Context.meterPulseDataStore: DataStore<Preferences> by preferencesDa
 @Singleton
 class DataStoreThemePreferencesRepository @Inject constructor(
     @param:ApplicationContext private val context: Context,
+    private val widgetRefresher: WidgetRefresher,
 ) : ThemePreferencesRepository {
 
     override fun observeThemePreferences(): Flow<ThemePreferences> =
@@ -51,6 +53,7 @@ class DataStoreThemePreferencesRepository @Inject constructor(
         context.meterPulseDataStore.edit { prefs ->
             prefs[KEY_THEME_MODE] = mode.name
         }
+        widgetRefresher.requestRefresh()
     }
 
     override suspend fun setDynamicColor(enabled: Boolean) {

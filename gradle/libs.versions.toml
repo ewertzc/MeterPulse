@@ -27,6 +27,9 @@ vico = "3.4.0"
 camerax = "1.7.0"
 mlkitTextRecognition = "16.0.1"
 
+# Homescreen Widget (Jetpack Glance)
+glance = "1.1.1"
+
 # Testing
 junit = "4.13.2"
 
@@ -79,6 +82,10 @@ androidx-camera-lifecycle = { group = "androidx.camera", name = "camera-lifecycl
 androidx-camera-compose = { group = "androidx.camera", name = "camera-compose", version.ref = "camerax" }
 androidx-camera-view = { group = "androidx.camera", name = "camera-view", version.ref = "camerax" }
 mlkit-text-recognition = { group = "com.google.mlkit", name = "text-recognition", version.ref = "mlkitTextRecognition" }
+
+# Homescreen Widget (Jetpack Glance)
+androidx-glance-appwidget = { group = "androidx.glance", name = "glance-appwidget", version.ref = "glance" }
+androidx-glance-material3 = { group = "androidx.glance", name = "glance-material3", version.ref = "glance" }
 
 # Testing
 junit = { group = "junit", name = "junit", version.ref = "junit" }

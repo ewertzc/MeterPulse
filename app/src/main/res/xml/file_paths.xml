@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<paths>
+    <!-- Strictly scoped temporary share directory for generated PDF annual reports only. -->
+    <cache-path
+        name="shared_reports"
+        path="shared_reports/" />
+</paths>

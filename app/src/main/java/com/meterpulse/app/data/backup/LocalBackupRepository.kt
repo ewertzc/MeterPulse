@@ -14,6 +14,8 @@ import com.meterpulse.app.data.local.entity.ReadingEntity
 import com.meterpulse.app.data.local.entity.SupplyPointEntity
 import com.meterpulse.app.data.local.entity.TariffPeriodEntity
 import com.meterpulse.app.data.ocr.ReadingPhotoStorage
+import com.meterpulse.app.domain.backup.AutoBackupPolicy
+import com.meterpulse.app.domain.backup.AutoBackupStatus
 import com.meterpulse.app.domain.backup.BackupContract
 import com.meterpulse.app.domain.backup.BackupDecodeResult
 import com.meterpulse.app.domain.backup.BackupLimits
@@ -35,9 +37,14 @@ import com.meterpulse.app.domain.model.MeterType
 import com.meterpulse.app.domain.model.ReadingKind
 import com.meterpulse.app.domain.model.RegisterRole
 import com.meterpulse.app.domain.model.UtilityMedium
+import com.meterpulse.app.domain.repository.AutoBackupRepository
 import com.meterpulse.app.domain.time.TimeProvider
+import com.meterpulse.app.domain.widget.WidgetRefresher
 import java.math.BigDecimal
+import java.time.Instant
 import java.time.LocalDate
+import java.time.LocalDateTime
+import java.time.ZoneId
 import javax.inject.Inject
 import javax.inject.Singleton
 import kotlinx.coroutines.Dispatchers
@@ -46,6 +53,17 @@ import kotlinx.coroutines.withContext
 sealed interface BackupExportResult {
     data class Success(val summary: BackupSummary) : BackupExportResult
     data class Failure(val reason: String?) : BackupExportResult
+}
+
+sealed interface AutoBackupExecutionResult {
+    data class Success(
+        val fileName: String,
+        val summary: BackupSummary,
+        val prunedCount: Int,
+    ) : AutoBackupExecutionResult
+
+    data class PermissionRevoked(val reason: String?) : AutoBackupExecutionResult
+    data class WriteError(val reason: String?) : AutoBackupExecutionResult
 }
 
 sealed interface BackupInspectResult {
@@ -77,8 +95,11 @@ sealed interface BackupRestoreResult {
 class LocalBackupRepository @Inject constructor(
     private val backupDao: BackupDao,
     private val safIo: SafBoundedIo,
+    private val safTreeStore: SafTreeBackupStore,
+    private val autoBackupRepository: AutoBackupRepository,
     private val photoStorage: ReadingPhotoStorage,
     private val timeProvider: TimeProvider,
+    private val widgetRefresher: WidgetRefresher,
 ) {
 
     suspend fun exportBackupToUri(uri: Uri): BackupExportResult = withContext(Dispatchers.IO) {
@@ -88,26 +109,81 @@ class LocalBackupRepository @Inject constructor(
             writer.write(encoded)
         }.fold(
             onSuccess = {
-                val photoRefs = snapshot.readings.count { it.photoFileName != null }
-                BackupExportResult.Success(
-                    summary = BackupSummary(
-                        schemaVersion = snapshot.schemaVersion,
-                        exportedAtEpochMillis = snapshot.exportedAtEpochMillis,
-                        appVersionName = snapshot.appVersionName,
-                        supplyPointCount = snapshot.supplyPoints.size,
-                        meterCount = snapshot.meters.size,
-                        registerCount = snapshot.meterRegisters.size,
-                        readingCount = snapshot.readings.size,
-                        replacementCount = snapshot.meterReplacements.size,
-                        contractCount = snapshot.contracts.size,
-                        tariffPeriodCount = snapshot.tariffPeriods.size,
-                        photoReferenceCount = photoRefs,
-                    ),
-                )
+                autoBackupRepository.recordManualBackupSuccess(snapshot.exportedAtEpochMillis)
+                BackupExportResult.Success(summary = buildSummary(snapshot))
             },
             onFailure = { error -> BackupExportResult.Failure(error.message) },
         )
     }
+
+    /**
+     * Writes an automatic versioned JSON backup into the persisted SAF folder using the exact
+     * same zero-secret [createSnapshot] + [BackupSerializer.encode] pipeline as manual export,
+     * then prunes strictly whitelisted excess auto-backups ONLY after write succeeds.
+     */
+    suspend fun exportAutoBackupToTree(
+        treeUri: Uri,
+        retentionCount: Int,
+    ): AutoBackupExecutionResult = withContext(Dispatchers.IO) {
+        val snapshot = createSnapshot()
+        val encoded = BackupSerializer.encode(snapshot)
+        val localTimestamp = LocalDateTime.ofInstant(
+            Instant.ofEpochMilli(snapshot.exportedAtEpochMillis),
+            ZoneId.systemDefault(),
+        )
+        val fileName = AutoBackupPolicy.formatAutoBackupFileName(localTimestamp)
+
+        when (
+            val writeOutcome = safTreeStore.writeAndRotate(
+                treeUri = treeUri,
+                fileName = fileName,
+                utf8JsonPayload = encoded,
+                retentionCount = retentionCount,
+            )
+        ) {
+            is SafTreeWriteResult.Success -> {
+                autoBackupRepository.recordAutoBackupOutcome(
+                    status = AutoBackupStatus.SUCCESS,
+                    epochMillis = snapshot.exportedAtEpochMillis,
+                )
+                AutoBackupExecutionResult.Success(
+                    fileName = writeOutcome.fileName,
+                    summary = buildSummary(snapshot),
+                    prunedCount = writeOutcome.prunedCount,
+                )
+            }
+            is SafTreeWriteResult.PermissionRevoked -> {
+                autoBackupRepository.recordAutoBackupOutcome(
+                    status = AutoBackupStatus.PERMISSION_REVOKED,
+                    epochMillis = snapshot.exportedAtEpochMillis,
+                    errorDetail = writeOutcome.reason,
+                )
+                AutoBackupExecutionResult.PermissionRevoked(writeOutcome.reason)
+            }
+            is SafTreeWriteResult.WriteError -> {
+                autoBackupRepository.recordAutoBackupOutcome(
+                    status = AutoBackupStatus.WRITE_ERROR,
+                    epochMillis = snapshot.exportedAtEpochMillis,
+                    errorDetail = writeOutcome.reason,
+                )
+                AutoBackupExecutionResult.WriteError(writeOutcome.reason)
+            }
+        }
+    }
+
+    private fun buildSummary(snapshot: MeterPulseBackupV1): BackupSummary = BackupSummary(
+        schemaVersion = snapshot.schemaVersion,
+        exportedAtEpochMillis = snapshot.exportedAtEpochMillis,
+        appVersionName = snapshot.appVersionName,
+        supplyPointCount = snapshot.supplyPoints.size,
+        meterCount = snapshot.meters.size,
+        registerCount = snapshot.meterRegisters.size,
+        readingCount = snapshot.readings.size,
+        replacementCount = snapshot.meterReplacements.size,
+        contractCount = snapshot.contracts.size,
+        tariffPeriodCount = snapshot.tariffPeriods.size,
+        photoReferenceCount = snapshot.readings.count { it.photoFileName != null },
+    )
 
     suspend fun inspectBackupFromUri(uri: Uri): BackupInspectResult = withContext(Dispatchers.IO) {
         when (val readResult = safIo.readUtf8Bounded(uri = uri, maxBytes = BackupLimits.MAX_BACKUP_BYTES)) {
@@ -281,6 +357,7 @@ class LocalBackupRepository @Inject constructor(
                 contracts = contracts,
                 tariffPeriods = tariffPeriods,
             )
+            widgetRefresher.requestRefresh()
 
             BackupRestoreResult.Success(
                 summary = validation.summary,

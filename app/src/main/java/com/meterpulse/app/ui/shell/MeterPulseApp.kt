@@ -1,6 +1,11 @@
 package com.meterpulse.app.ui.shell
 
+import android.content.ClipData
+import android.content.Intent
+import android.content.pm.PackageManager
 import androidx.activity.compose.BackHandler
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.fadeIn
@@ -24,6 +29,7 @@ import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.EditNote
 import androidx.compose.material.icons.rounded.PhotoCamera
+import androidx.compose.material.icons.rounded.PictureAsPdf
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
@@ -32,6 +38,7 @@ import androidx.compose.material3.FloatingActionButtonDefaults
 import androidx.compose.material3.FloatingActionButtonMenu
 import androidx.compose.material3.FloatingActionButtonMenuItem
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.NavigationBar
 import androidx.compose.material3.NavigationBarItem
@@ -58,6 +65,8 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.luminance
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalResources
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -70,6 +79,7 @@ import androidx.navigation.compose.composable
 import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.rememberNavController
 import com.meterpulse.app.R
+import com.meterpulse.app.data.reminder.ReminderLaunchAction
 import com.meterpulse.app.domain.model.MeterWithRegisters
 import com.meterpulse.app.ui.analytics.AnalyticsScreen
 import com.meterpulse.app.ui.analytics.AnalyticsViewModel
@@ -79,6 +89,7 @@ import com.meterpulse.app.ui.contracts.ContractsDialogs
 import com.meterpulse.app.ui.contracts.ContractsEvent
 import com.meterpulse.app.ui.contracts.ContractsScreen
 import com.meterpulse.app.ui.contracts.ContractsViewModel
+import com.meterpulse.app.ui.contracts.TariffSimulatorScreen
 import com.meterpulse.app.ui.dashboard.DashboardEvent
 import com.meterpulse.app.ui.dashboard.DashboardViewModel
 import com.meterpulse.app.ui.dashboard.MeterFormSheet
@@ -89,6 +100,10 @@ import com.meterpulse.app.ui.navigation.MeterPulseDestination
 import com.meterpulse.app.ui.navigation.MeterPulseTopLevelTabs
 import com.meterpulse.app.ui.ocr.OcrScanTransferResult
 import com.meterpulse.app.ui.ocr.OcrScannerScreen
+import com.meterpulse.app.ui.report.AnnualReportExportEvent
+import com.meterpulse.app.ui.report.AnnualReportExportSheet
+import com.meterpulse.app.ui.report.AnnualReportExportViewModel
+import com.meterpulse.app.ui.report.ProviderReportScreen
 import com.meterpulse.app.ui.settings.CsvImportScreen
 import com.meterpulse.app.ui.settings.HomeAssistantScreen
 import com.meterpulse.app.ui.settings.SettingsScreen
@@ -104,12 +119,18 @@ fun MeterPulseApp(
     dashboardViewModel: DashboardViewModel = hiltViewModel(),
     analyticsViewModel: AnalyticsViewModel = hiltViewModel(),
     contractsViewModel: ContractsViewModel = hiltViewModel(),
+    annualReportViewModel: AnnualReportExportViewModel = hiltViewModel(),
+    pendingReminderAction: ReminderLaunchAction? = null,
+    onConsumeReminderAction: () -> Unit = {},
 ) {
     val shellState by viewModel.uiState.collectAsStateWithLifecycle()
     val dashboardState by dashboardViewModel.uiState.collectAsStateWithLifecycle()
     val analyticsState by analyticsViewModel.uiState.collectAsStateWithLifecycle()
     val contractsState by contractsViewModel.uiState.collectAsStateWithLifecycle()
+    val annualReportState by annualReportViewModel.uiState.collectAsStateWithLifecycle()
 
+    val context = LocalContext.current
+    val resources = LocalResources.current
     val navController = rememberNavController()
     val navBackStackEntry by navController.currentBackStackEntryAsState()
     val currentDestination = navBackStackEntry?.destination
@@ -154,7 +175,53 @@ fun MeterPulseApp(
         }
     }
 
+    val pdfExportSafLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.CreateDocument("application/pdf"),
+        onResult = annualReportViewModel::onSafDestinationSelected,
+    )
+
+    LaunchedEffect(annualReportViewModel) {
+        annualReportViewModel.events.collect { event ->
+            when (event) {
+                is AnnualReportExportEvent.LaunchSafCreatePdf ->
+                    pdfExportSafLauncher.launch(event.suggestedFileName)
+
+                is AnnualReportExportEvent.LaunchSharePdf -> {
+                    val shareIntent = Intent(Intent.ACTION_SEND).apply {
+                        type = "application/pdf"
+                        putExtra(Intent.EXTRA_STREAM, event.uri)
+                        putExtra(Intent.EXTRA_SUBJECT, event.fileName.removeSuffix(".pdf"))
+                        clipData = ClipData.newRawUri("", event.uri)
+                        addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                    }
+                    val chooser = Intent.createChooser(
+                        shareIntent,
+                        resources.getString(R.string.pdf_share_chooser_title),
+                    ).apply {
+                        addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                    }
+                    runCatching { context.startActivity(chooser) }.onFailure { err ->
+                        snackbarHostState.showSnackbar(
+                            resources.getString(R.string.pdf_export_failed, err.message ?: "Share"),
+                        )
+                    }
+                }
+
+                is AnnualReportExportEvent.SavedSuccessfully ->
+                    snackbarHostState.showSnackbar(
+                        resources.getString(R.string.pdf_export_saved_snackbar, event.fileName),
+                    )
+
+                is AnnualReportExportEvent.ExportFailed ->
+                    snackbarHostState.showSnackbar(
+                        resources.getString(R.string.pdf_export_failed, event.reason ?: "I/O"),
+                    )
+            }
+        }
+    }
+
     val isOnOverview = currentDestination?.hasRoute<MeterPulseDestination.Overview>() ?: true
+    val isOnAnalytics = currentDestination?.hasRoute<MeterPulseDestination.Analytics>() == true
     val isOnContracts = currentDestination?.hasRoute<MeterPulseDestination.Contracts>() == true
     val isOnOcrScanner = currentDestination?.hasRoute<MeterPulseDestination.OcrScanner>() == true
     val isTopLevel = currentDestination == null ||
@@ -188,6 +255,65 @@ fun MeterPulseApp(
         }
     }
 
+    // One-shot deep-link handling from local reminders and homescreen widget (waits for meters on cold start).
+    LaunchedEffect(pendingReminderAction, dashboardState.isLoading) {
+        when (pendingReminderAction) {
+            ReminderLaunchAction.OPEN_OVERVIEW -> {
+                navigateToTopLevel(MeterPulseDestination.Overview)
+                onConsumeReminderAction()
+            }
+            ReminderLaunchAction.OPEN_QUICK_READING -> {
+                if (!dashboardState.isLoading) {
+                    navigateToTopLevel(MeterPulseDestination.Overview)
+                    dashboardViewModel.openQuickReadingSheet()
+                    onConsumeReminderAction()
+                }
+            }
+            ReminderLaunchAction.OPEN_SCANNER -> {
+                if (!dashboardState.isLoading) {
+                    navigateToTopLevel(MeterPulseDestination.Overview)
+                    val meters = dashboardState.snapshot.activeMeters.map { it.meterWithRegisters }
+                    val hasCamera = context.packageManager.hasSystemFeature(PackageManager.FEATURE_CAMERA_ANY)
+                    when {
+                        meters.isEmpty() -> dashboardViewModel.openCreateMeterSheet()
+                        !hasCamera -> dashboardViewModel.openQuickReadingSheet()
+                        meters.size == 1 -> {
+                            fabMenuExpanded = false
+                            showScanMeterPicker = false
+                            navController.navigate(
+                                MeterPulseDestination.OcrScanner(
+                                    meterId = meters.first().meter.id,
+                                    initialRegisterId = null,
+                                ),
+                            )
+                        }
+                        else -> {
+                            fabMenuExpanded = false
+                            showScanMeterPicker = true
+                        }
+                    }
+                    onConsumeReminderAction()
+                }
+            }
+            ReminderLaunchAction.OPEN_CREATE_METER -> {
+                if (!dashboardState.isLoading) {
+                    navigateToTopLevel(MeterPulseDestination.Overview)
+                    dashboardViewModel.openCreateMeterSheet()
+                    onConsumeReminderAction()
+                }
+            }
+            ReminderLaunchAction.OPEN_CONTRACTS -> {
+                navigateToTopLevel(MeterPulseDestination.Contracts)
+                onConsumeReminderAction()
+            }
+            ReminderLaunchAction.OPEN_SETTINGS -> {
+                navigateToTopLevel(MeterPulseDestination.Settings)
+                onConsumeReminderAction()
+            }
+            null -> Unit
+        }
+    }
+
     fun launchOcrScanner(meterId: Long) {
         fabMenuExpanded = false
         showScanMeterPicker = false
@@ -213,6 +339,23 @@ fun MeterPulseApp(
                             },
                             style = MaterialTheme.typography.titleLarge,
                         )
+                    },
+                    actions = {
+                        if (isOnAnalytics) {
+                            IconButton(
+                                onClick = {
+                                    annualReportViewModel.openSheet(
+                                        preselectedMeterId = analyticsState.snapshot.selectedMeterId,
+                                    )
+                                },
+                                modifier = Modifier.defaultMinSize(minWidth = 48.dp, minHeight = 48.dp),
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.PictureAsPdf,
+                                    contentDescription = stringResource(R.string.pdf_analytics_action_cd),
+                                )
+                            }
+                        }
                     },
                     colors = TopAppBarDefaults.topAppBarColors(
                         containerColor = MaterialTheme.colorScheme.background,
@@ -405,6 +548,27 @@ fun MeterPulseApp(
                         onDeleteTariffPeriod = contractsViewModel::requestDeletePeriod,
                         onToggleArchivedExpanded = contractsViewModel::toggleArchivedExpanded,
                         onNavigateToOverview = { navigateToTopLevel(MeterPulseDestination.Overview) },
+                        onOpenProviderReport = {
+                            navController.navigate(MeterPulseDestination.ProviderReport)
+                        },
+                        onCompareTariff = { contractId ->
+                            navController.navigate(MeterPulseDestination.TariffSimulator(contractId))
+                        },
+                    )
+                }
+
+                composable<MeterPulseDestination.TariffSimulator> {
+                    TariffSimulatorScreen(
+                        onBack = { navController.popBackStack() },
+                    )
+                }
+
+                composable<MeterPulseDestination.ProviderReport> {
+                    ProviderReportScreen(
+                        onBack = { navController.popBackStack() },
+                        onRecordNewReading = { meterId ->
+                            dashboardViewModel.openQuickReadingSheet(preselectedMeterId = meterId)
+                        },
                     )
                 }
 
@@ -416,6 +580,9 @@ fun MeterPulseApp(
                         onDynamicColorToggled = viewModel::setDynamicColor,
                         onOpenCsvImport = {
                             navController.navigate(MeterPulseDestination.CsvImport)
+                        },
+                        onOpenAnnualReport = {
+                            annualReportViewModel.openSheet()
                         },
                         onOpenHomeAssistant = {
                             navController.navigate(MeterPulseDestination.HomeAssistant)
@@ -511,7 +678,9 @@ fun MeterPulseApp(
                     )
                 },
                 onRemovePhoto = dashboardViewModel::removeQuickReadingPhoto,
-                onSave = dashboardViewModel::saveQuickReading,
+                onSave = { dashboardViewModel.saveQuickReading() },
+                onDismissOutlierDialog = dashboardViewModel::dismissQuickReadingOutlierDialog,
+                onConfirmSaveDespiteOutlier = dashboardViewModel::confirmQuickReadingSaveDespiteOutlier,
             )
         }
     }
@@ -529,6 +698,18 @@ fun MeterPulseApp(
             onInstalledOnChange = dashboardViewModel::updateMeterFormInstalledOn,
             onInitialReadingChange = dashboardViewModel::updateMeterFormInitialReading,
             onSave = dashboardViewModel::saveMeterForm,
+        )
+    }
+
+    // Annual PDF Report Export Sheet (accessible from Analytics TopAppBar and Settings)
+    if (annualReportState.isVisible) {
+        AnnualReportExportSheet(
+            state = annualReportState,
+            onSelectPeriod = annualReportViewModel::selectPeriod,
+            onSelectScope = annualReportViewModel::selectScope,
+            onSaveViaSaf = annualReportViewModel::requestSavePdfViaSaf,
+            onSharePdf = annualReportViewModel::requestSharePdf,
+            onDismiss = annualReportViewModel::dismissSheet,
         )
     }
 

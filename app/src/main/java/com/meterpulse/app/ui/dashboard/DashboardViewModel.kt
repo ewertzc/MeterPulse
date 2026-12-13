@@ -2,9 +2,13 @@ package com.meterpulse.app.ui.dashboard
 
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import com.meterpulse.app.domain.math.ConsumptionInterpolator
+import com.meterpulse.app.domain.math.ConsumptionOutlierDetector
+import com.meterpulse.app.domain.math.OutlierAssessment
 import com.meterpulse.app.domain.math.PlausibilityReport
 import com.meterpulse.app.domain.math.PrepaymentTrafficLight
 import com.meterpulse.app.domain.math.ReadingPlausibilityChecker
+import com.meterpulse.app.domain.math.RegisterReadingSegment
 import com.meterpulse.app.domain.model.ContractWithPeriods
 import com.meterpulse.app.domain.model.MeasurementUnit
 import com.meterpulse.app.domain.model.MeterType
@@ -65,6 +69,7 @@ data class QuickReadingSheetState(
     val pendingPhotoPath: String? = null,
     val isSaving: Boolean = false,
     val formError: String? = null,
+    val pendingOutliers: List<OutlierAssessment> = emptyList(),
 ) {
     val hasAtLeastOneValue: Boolean
         get() = registerInputs.any { it.valueText.isNotBlank() && it.parseError == null && it.parsedValue != null }
@@ -91,6 +96,7 @@ data class MeterFormSheetState(
     val nameError: String? = null,
     val meterNumberError: String? = null,
     val rolloverError: String? = null,
+    val installedOnError: String? = null,
     val initialReadingErrors: Map<RegisterRole, String> = emptyMap(),
     val isSaving: Boolean = false,
 ) {
@@ -453,7 +459,18 @@ class DashboardViewModel @Inject constructor(
         }
     }
 
-    fun saveQuickReading() {
+    fun dismissQuickReadingOutlierDialog() {
+        overlayState.update { overlay ->
+            val current = overlay.quickReadingSheet ?: return@update overlay
+            overlay.copy(quickReadingSheet = current.copy(pendingOutliers = emptyList()))
+        }
+    }
+
+    fun confirmQuickReadingSaveDespiteOutlier() {
+        saveQuickReading(ignoreOutlierWarning = true)
+    }
+
+    fun saveQuickReading(ignoreOutlierWarning: Boolean = false) {
         val current = overlayState.value.quickReadingSheet ?: return
         if (!current.canSave) {
             overlayState.update { overlay ->
@@ -469,8 +486,63 @@ class DashboardViewModel @Inject constructor(
         val filledInputs = current.registerInputs.filter { it.valueText.isNotBlank() }
         if (filledInputs.isEmpty()) return
 
+        if (!ignoreOutlierWarning) {
+            val raw = latestRawData.value
+            val selectedMeter = raw.allMeters.firstOrNull { it.meter.id == current.selectedMeterId }
+            val supplyPointMeters = selectedMeter?.let { target ->
+                raw.allMeters.filter { it.meter.supplyPointId == target.meter.supplyPointId }
+            }.orEmpty()
+            val readingsByRegister = raw.allReadings.groupBy { it.registerId }
+
+            val detectedOutliers = filledInputs.mapNotNull { input ->
+                val parsed = input.parsedValue ?: return@mapNotNull null
+                val roleSegments = supplyPointMeters.flatMap { mwr ->
+                    mwr.registers
+                        .filter { it.role == input.role }
+                        .map { reg ->
+                            RegisterReadingSegment(
+                                registerId = reg.id,
+                                role = reg.role,
+                                unit = reg.unit,
+                                rolloverDigits = reg.effectiveRolloverDigits(mwr.meter.rolloverDigits),
+                                readings = readingsByRegister[reg.id].orEmpty(),
+                            )
+                        }
+                }
+                val supplyTimeline = if (roleSegments.isNotEmpty()) {
+                    ConsumptionInterpolator.buildTimeline(roleSegments, input.unit)
+                } else {
+                    null
+                }
+                ConsumptionOutlierDetector.evaluateCandidate(
+                    candidateDate = current.readingDate,
+                    candidateValue = parsed,
+                    isRolloverMarked = input.isRollover,
+                    existingRegisterReadings = readingsByRegister[input.registerId].orEmpty(),
+                    registerRole = input.role,
+                    rolloverDigits = input.rolloverDigits,
+                    priorSupplyPointTimeline = supplyTimeline,
+                )
+            }
+
+            if (detectedOutliers.isNotEmpty()) {
+                overlayState.update { overlay ->
+                    overlay.copy(
+                        quickReadingSheet = current.copy(pendingOutliers = detectedOutliers),
+                    )
+                }
+                return
+            }
+        }
+
         overlayState.update { overlay ->
-            overlay.copy(quickReadingSheet = current.copy(isSaving = true, formError = null))
+            overlay.copy(
+                quickReadingSheet = current.copy(
+                    isSaving = true,
+                    formError = null,
+                    pendingOutliers = emptyList(),
+                ),
+            )
         }
 
         val now = timeProvider.nowEpochMillis()
@@ -577,9 +649,11 @@ class DashboardViewModel @Inject constructor(
     }
 
     fun updateMeterFormInstalledOn(date: LocalDate) {
+        val today = timeProvider.today()
+        val dateErr = if (date.isAfter(today)) "Einbaudatum darf nicht in der Zukunft liegen." else null
         overlayState.update { overlay ->
             val form = overlay.meterFormSheet ?: return@update overlay
-            overlay.copy(meterFormSheet = form.copy(installedOn = date))
+            overlay.copy(meterFormSheet = form.copy(installedOn = date, installedOnError = dateErr))
         }
     }
 
@@ -644,13 +718,25 @@ class DashboardViewModel @Inject constructor(
             }
         }
 
-        if (nameError != null || numberError != null || rolloverError != null || initialErrors.isNotEmpty()) {
+        val installedOnError = if (form.installedOn.isAfter(timeProvider.today())) {
+            "Einbaudatum darf nicht in der Zukunft liegen."
+        } else {
+            null
+        }
+
+        if (nameError != null ||
+            numberError != null ||
+            rolloverError != null ||
+            installedOnError != null ||
+            initialErrors.isNotEmpty()
+        ) {
             overlayState.update { overlay ->
                 overlay.copy(
                     meterFormSheet = form.copy(
                         nameError = nameError,
                         meterNumberError = numberError,
                         rolloverError = rolloverError,
+                        installedOnError = installedOnError,
                         initialReadingErrors = initialErrors,
                     ),
                 )

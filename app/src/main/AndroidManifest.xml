@@ -9,6 +9,9 @@
     <!-- Strictly opt-in local Home Assistant sync only (disabled by default; zero cloud/analytics). -->
     <uses-permission android:name="android.permission.INTERNET" />
     <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
+    <!-- Strictly opt-in local reading & contract reminders (requested only when enabled in Settings). -->
+    <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
+    <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
 
     <application
         android:name=".MeterPulseApplication"
@@ -24,12 +27,54 @@
         <activity
             android:name=".MainActivity"
             android:exported="true"
+            android:launchMode="singleTop"
             android:theme="@style/Theme.MeterPulse">
             <intent-filter>
                 <action android:name="android.intent.action.MAIN" />
                 <category android:name="android.intent.category.LAUNCHER" />
             </intent-filter>
         </activity>
+
+        <receiver
+            android:name=".data.reminder.ReminderSnoozeReceiver"
+            android:exported="false">
+            <intent-filter>
+                <action android:name="com.meterpulse.app.action.SNOOZE_READING_REMINDER" />
+            </intent-filter>
+        </receiver>
+
+        <receiver
+            android:name=".data.reminder.ReminderBootReceiver"
+            android:exported="false">
+            <intent-filter>
+                <action android:name="android.intent.action.BOOT_COMPLETED" />
+                <action android:name="android.intent.action.MY_PACKAGE_REPLACED" />
+            </intent-filter>
+        </receiver>
+
+        <!-- Material 3 Homescreen Widget (Jetpack Glance; exported=true required for launcher APPWIDGET_UPDATE). -->
+        <receiver
+            android:name=".data.widget.MeterPulseGlanceWidgetReceiver"
+            android:exported="true"
+            android:label="@string/widget_label">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+            </intent-filter>
+            <meta-data
+                android:name="android.appwidget.provider"
+                android:resource="@xml/meterpulse_widget_info" />
+        </receiver>
+
+        <!-- Strictly scoped FileProvider for sharing generated PDF reports from cacheDir/shared_reports/ only. -->
+        <provider
+            android:name="androidx.core.content.FileProvider"
+            android:authorities="${applicationId}.fileprovider"
+            android:exported="false"
+            android:grantUriPermissions="true">
+            <meta-data
+                android:name="android.support.FILE_PROVIDER_PATHS"
+                android:resource="@xml/file_paths" />
+        </provider>
 
         <!-- Disable only WorkManager's default initializer so HiltWorkerFactory is used while keeping other Startup initializers intact. -->
         <provider

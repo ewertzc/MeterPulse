@@ -1,6 +1,7 @@
 package com.meterpulse.app.ui.dashboard
 
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -30,6 +31,7 @@ import androidx.compose.material.icons.rounded.ExpandMore
 import androidx.compose.material.icons.rounded.Info
 import androidx.compose.material.icons.rounded.Lock
 import androidx.compose.material.icons.rounded.PhotoCamera
+import androidx.compose.material.icons.rounded.WarningAmber
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.FilledTonalIconButton
@@ -42,22 +44,34 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.platform.LocalResources
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.selected
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.meterpulse.app.R
+import com.meterpulse.app.domain.math.GaugeArcSegment
+import com.meterpulse.app.domain.math.OutlierAssessment
+import com.meterpulse.app.domain.math.OutlierLevel
+import com.meterpulse.app.domain.math.PrepaymentGaugeCalculator
 import com.meterpulse.app.domain.math.PrepaymentTrafficLight
 import com.meterpulse.app.domain.model.UtilityMedium
 import com.meterpulse.app.domain.usecase.AggregatedPrepaymentSummary
 import com.meterpulse.app.domain.usecase.ArchivedMeterSummary
 import com.meterpulse.app.domain.usecase.ContractAmpelItem
-import com.meterpulse.app.domain.usecase.CostMixSegment
 import com.meterpulse.app.domain.usecase.MeterCardSummary
 import com.meterpulse.app.domain.usecase.RegisterSummary
 import com.meterpulse.app.ui.common.GermanNumberFormat
@@ -67,13 +81,13 @@ import com.meterpulse.app.ui.components.AmpelStatusPill
 import com.meterpulse.app.ui.components.MediumSemanticBadge
 import com.meterpulse.app.ui.components.MeterPulseCard
 import com.meterpulse.app.ui.components.MeterSparkline
+import com.meterpulse.app.ui.components.OutlierInfoDialog
+import com.meterpulse.app.ui.components.PrepaymentBudgetGauge
 import com.meterpulse.app.ui.components.PrepaymentProgressBar
-import com.meterpulse.app.ui.components.StackedCostMixBar
 import com.meterpulse.app.ui.components.ampelVisualSpec
 import com.meterpulse.app.ui.theme.MeterPulseThemeTokens
 import com.meterpulse.app.ui.theme.withTabularNumerals
 import java.math.BigDecimal
-import kotlin.math.roundToInt
 
 private const val HERO_EXPAND_CONTRACT_THRESHOLD = 3
 
@@ -93,6 +107,7 @@ fun OverviewScreen(
     onNavigateToContracts: () -> Unit,
 ) {
     val snapshot = uiState.snapshot
+    var inspectingOutlier by remember { mutableStateOf<Pair<String, OutlierAssessment>?>(null) }
 
     LazyColumn(
         modifier = Modifier.fillMaxSize(),
@@ -100,7 +115,7 @@ fun OverviewScreen(
             start = 16.dp,
             end = 16.dp,
             top = 8.dp,
-            bottom = 104.dp,
+            bottom = 112.dp,
         ),
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
@@ -142,6 +157,9 @@ fun OverviewScreen(
                     summary = summary,
                     onCardClick = { onOpenMeterDetailClick(summary.meterWithRegisters.meter.id) },
                     onScanClick = { onScanMeterClick(summary.meterWithRegisters.meter.id) },
+                    onOutlierBadgeClick = { outlier ->
+                        inspectingOutlier = summary.meterWithRegisters.meter.name to outlier
+                    },
                 )
             }
         }
@@ -158,6 +176,14 @@ fun OverviewScreen(
                 )
             }
         }
+    }
+
+    inspectingOutlier?.let { (meterName, outlier) ->
+        OutlierInfoDialog(
+            meterName = meterName,
+            outlier = outlier,
+            onDismiss = { inspectingOutlier = null },
+        )
     }
 
     uiState.pendingDeleteArchivedMeter?.let { target ->
@@ -316,20 +342,28 @@ private fun AmpelSummaryCard(
     onOpenCostAnalytics: () -> Unit,
     onNavigateToContracts: () -> Unit,
 ) {
-    val visual = ampelVisualSpec(summary.status)
+    val semantic = MeterPulseThemeTokens.semanticColors
     val projectedBalance = summary.projectedBalanceEur
     val projectedNetCost = summary.projectedNetCostEur
     val hasProjection = projectedNetCost != null && projectedBalance != null
     val showExpandableDrawer = summary.contractItems.size > HERO_EXPAND_CONTRACT_THRESHOLD
 
-    val balanceCaption = stringResource(
-        when (summary.status) {
-            PrepaymentTrafficLight.CREDIT -> R.string.ampel_expected_credit
-            PrepaymentTrafficLight.ON_TRACK -> R.string.ampel_expected_on_track
-            PrepaymentTrafficLight.DEFICIT -> R.string.ampel_expected_deficit
-            else -> R.string.ampel_title
-        },
-    )
+    val gaugeModel = remember(
+        summary.costMixSegments,
+        projectedNetCost,
+        summary.projectedPrepaymentTotalEur,
+    ) {
+        PrepaymentGaugeCalculator.compute(
+            rawSegments = summary.costMixSegments,
+            projectedCycleCostEur = projectedNetCost,
+            totalPrepaymentsEur = summary.projectedPrepaymentTotalEur,
+        )
+    }
+
+    var selectedMedium by rememberSaveable { mutableStateOf<UtilityMedium?>(null) }
+    val activeSelectedMedium = selectedMedium?.takeIf { sel ->
+        gaugeModel.segments.any { it.medium == sel }
+    }
 
     MeterPulseCard(
         onClick = if (hasProjection) onOpenCostAnalytics else null,
@@ -357,103 +391,108 @@ private fun AmpelSummaryCard(
         }
 
         if (hasProjection) {
-            // Prominent projected cycle total + single clear balance status (no duplicate Credit label)
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.Bottom,
-                horizontalArrangement = Arrangement.SpaceBetween,
-            ) {
-                Column(
-                    modifier = Modifier.weight(1f),
-                    verticalArrangement = Arrangement.spacedBy(2.dp),
-                ) {
-                    Text(
-                        text = stringResource(R.string.ampel_cost_mix_label),
-                        style = MaterialTheme.typography.labelMedium,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                    Text(
-                        text = GermanNumberFormat.formatCurrency(projectedNetCost),
-                        style = MaterialTheme.typography.displaySmall.withTabularNumerals(),
-                        color = MaterialTheme.colorScheme.onSurface,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                    )
-                }
-                if (summary.hasAnyPrepaymentConfigured) {
-                    Column(
-                        horizontalAlignment = Alignment.End,
-                        verticalArrangement = Arrangement.spacedBy(2.dp),
-                    ) {
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(4.dp),
-                        ) {
-                            Icon(
-                                imageVector = visual.icon,
-                                contentDescription = stringResource(R.string.ampel_status_cd, visual.label),
-                                tint = visual.accent,
-                                modifier = Modifier.size(14.dp),
-                            )
-                            Text(
-                                text = balanceCaption,
-                                style = MaterialTheme.typography.labelSmall,
-                                color = visual.accent,
-                                maxLines = 1,
-                            )
-                        }
-                        Text(
-                            text = GermanNumberFormat.formatCurrency(projectedBalance, signed = true),
-                            style = MaterialTheme.typography.titleLarge.copy(
-                                fontWeight = FontWeight.SemiBold,
-                            ).withTabularNumerals(),
-                            color = visual.accent,
-                            maxLines = 1,
-                        )
-                    }
-                } else {
-                    NeutralStatusPill(label = stringResource(R.string.ampel_no_prepayment_short))
-                }
+            // 260-degree animated budget arc gauge with interactive medium breakdown
+            PrepaymentBudgetGauge(
+                model = gaugeModel,
+                status = summary.status,
+                projectedNetCostEur = projectedNetCost,
+                projectedBalanceEur = projectedBalance,
+                hasAnyPrepaymentConfigured = summary.hasAnyPrepaymentConfigured,
+                selectedMedium = activeSelectedMedium,
+                onClearSelection = { selectedMedium = null },
+            )
+
+            // Compact clickable medium legend chips (aggregated by UtilityMedium, max 4 chips)
+            if (gaugeModel.segments.isNotEmpty()) {
+                GaugeMediumChipRow(
+                    segments = gaugeModel.segments,
+                    selectedMedium = activeSelectedMedium,
+                    onToggleMedium = { medium ->
+                        selectedMedium = if (activeSelectedMedium == medium) null else medium
+                    },
+                )
             }
 
-            // Stacked horizontal Cost-Mix bar in fixed semantic medium colors
-            if (summary.costMixSegments.isNotEmpty()) {
-                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    StackedCostMixBar(
-                        segments = summary.costMixSegments,
-                        trackColor = MaterialTheme.colorScheme.surfaceContainer,
-                        contentDescriptionText = stringResource(
-                            R.string.ampel_cost_mix_bar_cd,
-                            summary.costMixSegments.size,
-                        ),
-                    )
-                    CostMixLegendRow(segments = summary.costMixSegments)
-                }
-            }
+            HorizontalDivider(
+                color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.65f),
+            )
 
             if (summary.hasAnyPrepaymentConfigured && summary.projectedPrepaymentTotalEur != null) {
+                val utilizationText = when {
+                    gaugeModel.utilizationPercent == null -> null
+                    gaugeModel.isDeficit && gaugeModel.utilizationPercent <= 100 ->
+                        stringResource(R.string.ampel_gauge_budget_over_100)
+                    else ->
+                        stringResource(R.string.ampel_gauge_budget_utilization, gaugeModel.utilizationPercent)
+                }
+                val utilizationColor = if (gaugeModel.isDeficit) {
+                    semantic.balanceDeficit
+                } else {
+                    MaterialTheme.colorScheme.onSurfaceVariant
+                }
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Column(
+                        modifier = Modifier.weight(1f),
+                        verticalArrangement = Arrangement.spacedBy(1.dp),
+                    ) {
+                        Text(
+                            text = stringResource(R.string.ampel_prepayments_total),
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                        Text(
+                            text = GermanNumberFormat.formatCurrency(summary.projectedPrepaymentTotalEur),
+                            style = MaterialTheme.typography.titleSmall.copy(
+                                fontWeight = FontWeight.SemiBold,
+                            ).withTabularNumerals(),
+                            color = MaterialTheme.colorScheme.onSurface,
+                            maxLines = 1,
+                            softWrap = false,
+                        )
+                    }
+                    if (utilizationText != null) {
+                        Text(
+                            text = utilizationText,
+                            style = MaterialTheme.typography.labelMedium.copy(
+                                fontWeight = if (gaugeModel.isDeficit) FontWeight.SemiBold else FontWeight.Medium,
+                            ).withTabularNumerals(),
+                            color = utilizationColor,
+                            maxLines = 1,
+                            softWrap = false,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.padding(start = 12.dp),
+                        )
+                    }
+                }
+            } else {
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
                     Text(
-                        text = stringResource(R.string.ampel_prepayments_total),
+                        text = stringResource(R.string.ampel_no_prepayment_set),
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f),
                     )
                     Text(
-                        text = GermanNumberFormat.formatCurrency(summary.projectedPrepaymentTotalEur),
-                        style = MaterialTheme.typography.labelLarge.withTabularNumerals(),
-                        color = MaterialTheme.colorScheme.onSurface,
+                        text = stringResource(R.string.ampel_gauge_mix_mode),
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 1,
+                        softWrap = false,
+                        modifier = Modifier.padding(start = 12.dp),
                     )
                 }
-            } else {
-                Text(
-                    text = stringResource(R.string.ampel_no_prepayment_set),
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
             }
         } else {
             val emptyHint = stringResource(
@@ -528,41 +567,72 @@ private fun AmpelSummaryCard(
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-private fun CostMixLegendRow(
-    segments: List<CostMixSegment>,
+private fun GaugeMediumChipRow(
+    segments: List<GaugeArcSegment>,
+    selectedMedium: UtilityMedium?,
+    onToggleMedium: (UtilityMedium) -> Unit,
 ) {
     val semantic = MeterPulseThemeTokens.semanticColors
-    val hasDuplicateMediums = segments.map { it.medium }.distinct().size < segments.size
 
     FlowRow(
-        horizontalArrangement = Arrangement.spacedBy(12.dp),
-        verticalArrangement = Arrangement.spacedBy(4.dp),
+        modifier = Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.spacedBy(6.dp, Alignment.CenterHorizontally),
+        verticalArrangement = Arrangement.spacedBy(6.dp),
     ) {
         segments.forEach { seg ->
-            val accent = semantic.forMedium(seg.medium).accent
-            val pct = (seg.shareFraction * 100f).roundToInt().coerceIn(0, 100)
-            val label = if (hasDuplicateMediums) {
-                seg.meterName
+            val pair = semantic.forMedium(seg.medium)
+            val isSelected = selectedMedium == seg.medium
+            val isDimmed = selectedMedium != null && !isSelected
+            val label = stringResource(seg.medium.labelRes())
+            val chipText = if (seg.sharePercent == 0 && seg.shareFraction > 0.0) {
+                stringResource(R.string.ampel_gauge_chip_under_one, label)
             } else {
-                stringResource(seg.medium.labelRes())
+                stringResource(R.string.ampel_cost_mix_share_item, label, seg.sharePercent)
             }
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(5.dp),
+
+            Box(
+                modifier = Modifier
+                    .alpha(if (isDimmed) 0.55f else 1f)
+                    .defaultMinSize(minHeight = 36.dp)
+                    .clip(RoundedCornerShape(999.dp))
+                    .semantics { selected = isSelected }
+                    .clickable(
+                        role = Role.Button,
+                        onClick = { onToggleMedium(seg.medium) },
+                    ),
+                contentAlignment = Alignment.Center,
             ) {
-                Box(
-                    modifier = Modifier
-                        .size(8.dp)
-                        .clip(CircleShape)
-                        .background(accent),
-                )
-                Text(
-                    text = stringResource(R.string.ampel_cost_mix_share_item, label, pct),
-                    style = MaterialTheme.typography.labelSmall.withTabularNumerals(),
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                )
+                Surface(
+                    shape = RoundedCornerShape(999.dp),
+                    color = if (isSelected) pair.container else MaterialTheme.colorScheme.surfaceContainer,
+                    border = BorderStroke(
+                        width = 1.dp,
+                        color = if (isSelected) pair.accent else MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.7f),
+                    ),
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(5.dp),
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .size(8.dp)
+                                .clip(CircleShape)
+                                .background(pair.accent),
+                        )
+                        Text(
+                            text = chipText,
+                            style = MaterialTheme.typography.labelSmall.copy(
+                                fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Medium,
+                            ).withTabularNumerals(),
+                            color = if (isSelected) pair.accent else MaterialTheme.colorScheme.onSurfaceVariant,
+                            maxLines = 1,
+                            softWrap = false,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    }
+                }
             }
         }
     }
@@ -732,6 +802,7 @@ private fun MeterDashboardCard(
     summary: MeterCardSummary,
     onCardClick: () -> Unit,
     onScanClick: () -> Unit,
+    onOutlierBadgeClick: (OutlierAssessment) -> Unit = {},
 ) {
     val meter = summary.meterWithRegisters.meter
     val mediumPair = MeterPulseThemeTokens.semanticColors.forMedium(meter.meterType.primaryMedium)
@@ -776,6 +847,12 @@ private fun MeterDashboardCard(
                                 AmpelStatusPill(status = projection.status)
                             }
                         }
+                    }
+                    summary.latestOutlier?.let { outlier ->
+                        OutlierWarningBadge(
+                            outlier = outlier,
+                            onClick = { onOutlierBadgeClick(outlier) },
+                        )
                     }
                 }
                 Text(
@@ -874,8 +951,58 @@ private fun MeterDashboardCard(
                 text = metaParts.joinToString(" · "),
                 style = MaterialTheme.typography.bodySmall.withTabularNumerals(),
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
-                maxLines = 2,
+                maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(top = 2.dp),
+            )
+        }
+    }
+}
+
+@Composable
+private fun OutlierWarningBadge(
+    outlier: OutlierAssessment,
+    onClick: () -> Unit,
+) {
+    val semantic = MeterPulseThemeTokens.semanticColors
+    val isExtreme = outlier.level == OutlierLevel.EXTREME_JUMP
+    val accent = if (isExtreme) semantic.balanceDeficit else semantic.balanceOnTrack
+    val container = if (isExtreme) semantic.balanceDeficitContainer else semantic.balanceOnTrackContainer
+    val label = stringResource(R.string.outlier_badge_percent, outlier.percentAboveBaseline)
+
+    Surface(
+        shape = RoundedCornerShape(999.dp),
+        color = container,
+        border = BorderStroke(1.dp, accent.copy(alpha = 0.25f)),
+        modifier = Modifier
+            .clip(RoundedCornerShape(999.dp))
+            .clickable(
+                role = Role.Button,
+                onClickLabel = stringResource(R.string.outlier_badge_cd),
+                onClick = onClick,
+            ),
+    ) {
+        Row(
+            modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(4.dp),
+        ) {
+            Icon(
+                imageVector = Icons.Rounded.WarningAmber,
+                contentDescription = stringResource(R.string.outlier_badge_cd),
+                tint = accent,
+                modifier = Modifier.size(14.dp),
+            )
+            Text(
+                text = label,
+                style = MaterialTheme.typography.labelSmall.copy(
+                    fontWeight = FontWeight.SemiBold,
+                ).withTabularNumerals(),
+                color = accent,
+                maxLines = 1,
+                softWrap = false,
             )
         }
     }

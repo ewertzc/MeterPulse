@@ -22,8 +22,11 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.CompareArrows
+import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.Check
+import androidx.compose.material.icons.rounded.Checklist
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.Edit
@@ -82,6 +85,8 @@ fun ContractsScreen(
     onDeleteTariffPeriod: (TariffPeriod) -> Unit,
     onToggleArchivedExpanded: () -> Unit,
     onNavigateToOverview: () -> Unit,
+    onOpenProviderReport: () -> Unit = {},
+    onCompareTariff: (contractId: Long) -> Unit = {},
 ) {
     if (!uiState.isLoading && uiState.groups.isEmpty() && uiState.archivedGroups.isEmpty()) {
         Column(
@@ -122,6 +127,48 @@ fun ContractsScreen(
         ),
         verticalArrangement = Arrangement.spacedBy(14.dp),
     ) {
+        if (uiState.groups.isNotEmpty()) {
+            item(key = "provider_report_entry") {
+                MeterPulseCard(onClick = onOpenProviderReport) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .defaultMinSize(minHeight = 48.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(12.dp),
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.Checklist,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.primary,
+                            modifier = Modifier.size(22.dp),
+                        )
+                        Column(
+                            modifier = Modifier.weight(1f),
+                            verticalArrangement = Arrangement.spacedBy(2.dp),
+                        ) {
+                            Text(
+                                text = stringResource(R.string.report_entry_title),
+                                style = MaterialTheme.typography.titleSmall,
+                                color = MaterialTheme.colorScheme.onSurface,
+                            )
+                            Text(
+                                text = stringResource(R.string.report_entry_subtitle),
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
+                        Icon(
+                            imageVector = Icons.AutoMirrored.Rounded.KeyboardArrowRight,
+                            contentDescription = stringResource(R.string.report_entry_open_cd),
+                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.size(20.dp),
+                        )
+                    }
+                }
+            }
+        }
+
         items(
             items = uiState.groups,
             key = { it.supplyPointId },
@@ -138,6 +185,7 @@ fun ContractsScreen(
                     onEditTariffPeriod(contract, period, group.primaryMeter.meter.meterType)
                 },
                 onDeleteTariffPeriod = onDeleteTariffPeriod,
+                onCompareTariff = onCompareTariff,
             )
         }
 
@@ -215,6 +263,7 @@ private fun SupplyPointContractsSection(
     onAddTariffPeriod: (Contract) -> Unit,
     onEditTariffPeriod: (Contract, TariffPeriod) -> Unit,
     onDeleteTariffPeriod: (TariffPeriod) -> Unit,
+    onCompareTariff: (contractId: Long) -> Unit = {},
 ) {
     val meter = group.primaryMeter.meter
     val semantic = MeterPulseThemeTokens.semanticColors
@@ -312,6 +361,7 @@ private fun SupplyPointContractsSection(
                     onAddTariffPeriod = { onAddTariffPeriod(cwp.contract) },
                     onEditTariffPeriod = { period -> onEditTariffPeriod(cwp.contract, period) },
                     onDeleteTariffPeriod = onDeleteTariffPeriod,
+                    onCompareTariff = { onCompareTariff(cwp.contract.id) },
                 )
             }
         }
@@ -328,6 +378,7 @@ private fun ContractCard(
     onAddTariffPeriod: () -> Unit,
     onEditTariffPeriod: (TariffPeriod) -> Unit,
     onDeleteTariffPeriod: (TariffPeriod) -> Unit,
+    onCompareTariff: () -> Unit = {},
 ) {
     val contract = contractWithPeriods.contract
     val sortedPeriods = contractWithPeriods.tariffPeriods.sortedByDescending { it.validFrom }
@@ -445,6 +496,25 @@ private fun ContractCard(
                     onEdit = { onEditTariffPeriod(period) },
                     onDelete = { onDeleteTariffPeriod(period) },
                 )
+            }
+
+            if (contract.isActive) {
+                OutlinedButton(
+                    onClick = onCompareTariff,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .defaultMinSize(minHeight = 48.dp),
+                ) {
+                    Icon(
+                        imageVector = Icons.AutoMirrored.Rounded.CompareArrows,
+                        contentDescription = null,
+                        modifier = Modifier.size(18.dp),
+                    )
+                    Text(
+                        text = stringResource(R.string.contracts_compare_tariff_action),
+                        modifier = Modifier.padding(start = 8.dp),
+                    )
+                }
             }
         }
     }

@@ -210,6 +210,8 @@ fun MeterFormSheet(
                 label = stringResource(R.string.meter_form_installed_on_label),
                 date = formState.installedOn,
                 onDateSelected = onInstalledOnChange,
+                maxDate = LocalDate.now(),
+                errorText = formState.installedOnError,
             )
 
             // Optional initial readings per register (Create mode)

@@ -22,6 +22,15 @@ interface ReadingRepository {
 
     suspend fun upsertReadings(readings: List<Reading>): List<Long>
 
+    /**
+     * Updates the `reportedToProvider` flag on existing readings (e.g. from the Provider Report
+     * checklist) without re-triggering auto-backup loops.
+     */
+    suspend fun updateReportedStatus(readings: List<Reading>, reported: Boolean) {
+        if (readings.isEmpty()) return
+        upsertReadings(readings.map { it.copy(reportedToProvider = reported) })
+    }
+
     suspend fun deleteReading(readingId: Long)
 
     suspend fun countReadingsWithPhotoPath(photoPath: String): Int

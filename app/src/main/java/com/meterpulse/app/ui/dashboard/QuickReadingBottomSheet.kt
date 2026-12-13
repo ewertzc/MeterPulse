@@ -70,6 +70,7 @@ import com.meterpulse.app.ui.common.GermanNumberFormat
 import com.meterpulse.app.ui.common.labelRes
 import com.meterpulse.app.ui.components.DateSelectorField
 import com.meterpulse.app.ui.components.MediumSemanticBadge
+import com.meterpulse.app.ui.components.OutlierPreSaveConfirmationDialog
 import com.meterpulse.app.ui.components.PlausibilityFindingsBanner
 import com.meterpulse.app.ui.ocr.ProofPhotoViewerDialog
 import com.meterpulse.app.ui.theme.withTabularNumerals
@@ -90,6 +91,8 @@ fun QuickReadingBottomSheet(
     onOpenOcrScanner: (meterId: Long, initialRegisterId: Long?) -> Unit,
     onRemovePhoto: () -> Unit,
     onSave: () -> Unit,
+    onDismissOutlierDialog: () -> Unit = {},
+    onConfirmSaveDespiteOutlier: () -> Unit = {},
 ) {
     val modalState = rememberBottomSheetState(
         initialValue = SheetValue.Hidden,
@@ -352,6 +355,15 @@ fun QuickReadingBottomSheet(
             captionTitle = selectedMeter?.meter?.name ?: stringResource(R.string.photo_viewer_title),
             captionSubtitle = GermanNumberFormat.formatDate(sheetState.readingDate),
             onDismiss = { previewPhotoPath = null },
+        )
+    }
+
+    if (sheetState.pendingOutliers.isNotEmpty()) {
+        OutlierPreSaveConfirmationDialog(
+            outliers = sheetState.pendingOutliers,
+            showRegisterRole = sheetState.registerInputs.size > 1,
+            onCorrect = onDismissOutlierDialog,
+            onSaveAnyway = onConfirmSaveDespiteOutlier,
         )
     }
 }

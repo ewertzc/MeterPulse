@@ -4,6 +4,10 @@ import androidx.lifecycle.SavedStateHandle
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import androidx.navigation.toRoute
+import com.meterpulse.app.domain.math.ConsumptionOutlierDetector
+import com.meterpulse.app.domain.math.InstallationDateValidationResult
+import com.meterpulse.app.domain.math.MeterInstallationDateValidator
+import com.meterpulse.app.domain.math.OutlierAssessment
 import com.meterpulse.app.domain.math.PlausibilityReport
 import com.meterpulse.app.domain.math.ReadingPlausibilityChecker
 import com.meterpulse.app.domain.model.MeasurementUnit
@@ -50,6 +54,7 @@ data class EditReadingSheetState(
     val parseError: String? = null,
     val plausibilityReport: PlausibilityReport? = null,
     val isSaving: Boolean = false,
+    val pendingOutlier: OutlierAssessment? = null,
 ) {
     val canSave: Boolean
         get() = !isSaving &&
@@ -63,6 +68,13 @@ data class EditMeterSheetState(
     val meterNumber: String,
     val location: String,
     val rolloverDigitsText: String,
+    val installedOn: LocalDate? = null,
+    val removedOn: LocalDate? = null,
+    val earliestReadingDate: LocalDate? = null,
+    val predecessorRemovedOn: LocalDate? = null,
+    val maxSelectableDate: LocalDate = LocalDate.now(),
+    val initialPickerDate: LocalDate = LocalDate.now(),
+    val dateValidation: InstallationDateValidationResult = InstallationDateValidationResult(),
     val nameError: String? = null,
     val meterNumberError: String? = null,
     val rolloverError: String? = null,
@@ -217,13 +229,43 @@ class MeterDetailViewModel @Inject constructor(
         }
     }
 
-    fun saveEditedReading() {
+    fun dismissEditReadingOutlierDialog() {
+        overlayState.update { overlay ->
+            val current = overlay.editReadingSheet ?: return@update overlay
+            overlay.copy(editReadingSheet = current.copy(pendingOutlier = null))
+        }
+    }
+
+    fun confirmEditReadingSaveDespiteOutlier() {
+        saveEditedReading(ignoreOutlierWarning = true)
+    }
+
+    fun saveEditedReading(ignoreOutlierWarning: Boolean = false) {
         val sheet = overlayState.value.editReadingSheet ?: return
         if (!sheet.canSave) return
         val parsed = GermanNumberFormat.parseDecimal(sheet.valueText) ?: return
 
+        if (!ignoreOutlierWarning) {
+            val sameRegisterReadings = latestReadings.value.filter { it.registerId == sheet.reading.registerId }
+            val outlier = ConsumptionOutlierDetector.evaluateCandidate(
+                candidateDate = sheet.readingDate,
+                candidateValue = parsed,
+                isRolloverMarked = sheet.isRollover,
+                existingRegisterReadings = sameRegisterReadings,
+                registerRole = sheet.registerRole,
+                rolloverDigits = sheet.rolloverDigits,
+                editingReadingId = sheet.reading.id,
+            )
+            if (outlier != null) {
+                overlayState.update { overlay ->
+                    overlay.copy(editReadingSheet = sheet.copy(pendingOutlier = outlier))
+                }
+                return
+            }
+        }
+
         overlayState.update { overlay ->
-            overlay.copy(editReadingSheet = sheet.copy(isSaving = true))
+            overlay.copy(editReadingSheet = sheet.copy(isSaving = true, pendingOutlier = null))
         }
 
         val updated = sheet.reading.copy(
@@ -280,7 +322,35 @@ class MeterDetailViewModel @Inject constructor(
     }
 
     fun openEditMeterSheet() {
-        val meter = latestMeter.value?.meter ?: return
+        val mwr = latestMeter.value ?: return
+        val meter = mwr.meter
+        val today = timeProvider.today()
+        val meterRegisterIds = mwr.registers.mapTo(HashSet()) { it.id }
+        val earliestReading = MeterInstallationDateValidator.findEarliestReadingDate(
+            meterRegisterIds = meterRegisterIds,
+            allReadings = latestReadings.value,
+        )
+        val predecessorRemoved = MeterInstallationDateValidator.findPredecessorRemovedOn(
+            meterId = meter.id,
+            replacements = uiState.value.replacements,
+        )
+        val maxSelectable = MeterInstallationDateValidator.resolveMaxSelectableDate(
+            asOfDate = today,
+            removedOn = meter.removedOn,
+        )
+        val initialPicker = MeterInstallationDateValidator.resolveInitialPickerDate(
+            currentInstalledOn = meter.installedOn,
+            earliestReadingDate = earliestReading,
+            asOfDate = today,
+            removedOn = meter.removedOn,
+        )
+        val validation = MeterInstallationDateValidator.validate(
+            candidateInstalledOn = meter.installedOn,
+            asOfDate = today,
+            removedOn = meter.removedOn,
+            earliestReadingDate = earliestReading,
+            predecessorRemovedOn = predecessorRemoved,
+        )
         overlayState.update {
             it.copy(
                 editMeterSheet = EditMeterSheetState(
@@ -288,6 +358,13 @@ class MeterDetailViewModel @Inject constructor(
                     meterNumber = meter.meterNumber,
                     location = meter.location.orEmpty(),
                     rolloverDigitsText = meter.rolloverDigits?.toString().orEmpty(),
+                    installedOn = meter.installedOn,
+                    removedOn = meter.removedOn,
+                    earliestReadingDate = earliestReading,
+                    predecessorRemovedOn = predecessorRemoved,
+                    maxSelectableDate = maxSelectable,
+                    initialPickerDate = initialPicker,
+                    dateValidation = validation,
                 ),
             )
         }
@@ -317,6 +394,31 @@ class MeterDetailViewModel @Inject constructor(
         }
     }
 
+    fun updateEditMeterInstalledOn(date: LocalDate) {
+        val today = timeProvider.today()
+        overlayState.update { o ->
+            val current = o.editMeterSheet ?: return@update o
+            val validation = MeterInstallationDateValidator.validate(
+                candidateInstalledOn = date,
+                asOfDate = today,
+                removedOn = current.removedOn,
+                earliestReadingDate = current.earliestReadingDate,
+                predecessorRemovedOn = current.predecessorRemovedOn,
+            )
+            o.copy(
+                editMeterSheet = current.copy(
+                    installedOn = date,
+                    dateValidation = validation,
+                ),
+            )
+        }
+    }
+
+    fun applyEarliestReadingAsInstalledOn() {
+        val earliest = overlayState.value.editMeterSheet?.earliestReadingDate ?: return
+        updateEditMeterInstalledOn(earliest)
+    }
+
     fun saveEditedMeter() {
         val sheet = overlayState.value.editMeterSheet ?: return
         val existing = latestMeter.value?.meter ?: return
@@ -342,13 +444,22 @@ class MeterDetailViewModel @Inject constructor(
             }
         }
 
-        if (nameError != null || numberError != null || rolloverError != null) {
+        val dateValidation = MeterInstallationDateValidator.validate(
+            candidateInstalledOn = sheet.installedOn,
+            asOfDate = timeProvider.today(),
+            removedOn = existing.removedOn,
+            earliestReadingDate = sheet.earliestReadingDate,
+            predecessorRemovedOn = sheet.predecessorRemovedOn,
+        )
+
+        if (nameError != null || numberError != null || rolloverError != null || !dateValidation.isValid) {
             overlayState.update { o ->
                 o.copy(
                     editMeterSheet = sheet.copy(
                         nameError = nameError,
                         meterNumberError = numberError,
                         rolloverError = rolloverError,
+                        dateValidation = dateValidation,
                     ),
                 )
             }
@@ -365,6 +476,7 @@ class MeterDetailViewModel @Inject constructor(
                         meterNumber = trimmedNumber,
                         location = sheet.location.trim().ifBlank { null },
                         rolloverDigits = rolloverDigits,
+                        installedOn = sheet.installedOn,
                     ),
                 )
             }.onSuccess {

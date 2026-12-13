@@ -1,6 +1,7 @@
 package com.meterpulse.app.data.csv
 
 import android.net.Uri
+import com.meterpulse.app.data.backup.AutoBackupWorkScheduler
 import com.meterpulse.app.data.local.dao.BackupDao
 import com.meterpulse.app.data.local.entity.ReadingEntity
 import com.meterpulse.app.data.mapper.toDomain
@@ -13,6 +14,7 @@ import com.meterpulse.app.domain.model.MeterWithRegisters
 import com.meterpulse.app.domain.model.Reading
 import com.meterpulse.app.domain.model.ReadingKind
 import com.meterpulse.app.domain.time.TimeProvider
+import com.meterpulse.app.domain.widget.WidgetRefresher
 import javax.inject.Inject
 import javax.inject.Singleton
 import kotlinx.coroutines.Dispatchers
@@ -32,7 +34,9 @@ sealed interface CsvExportResult {
 class CsvPortabilityRepository @Inject constructor(
     private val backupDao: BackupDao,
     private val safIo: SafBoundedIo,
+    private val autoBackupWorkScheduler: AutoBackupWorkScheduler,
     private val timeProvider: TimeProvider,
+    private val widgetRefresher: WidgetRefresher,
 ) {
 
     suspend fun readCsvDocumentText(uri: Uri): SafReadTextResult =
@@ -75,6 +79,8 @@ class CsvPortabilityRepository @Inject constructor(
                 )
             }
             backupDao.insertImportedReadings(entities)
+            autoBackupWorkScheduler.scheduleDebouncedAfterReadingIfEnabled()
+            widgetRefresher.requestRefresh()
             entities.size
         }
 

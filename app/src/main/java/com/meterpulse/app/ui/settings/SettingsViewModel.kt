@@ -3,14 +3,21 @@ package com.meterpulse.app.ui.settings
 import android.net.Uri
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import com.meterpulse.app.data.backup.AutoBackupExecutionResult
+import com.meterpulse.app.data.backup.AutoBackupWorkScheduler
 import com.meterpulse.app.data.backup.BackupExportResult
 import com.meterpulse.app.data.backup.BackupInspectResult
 import com.meterpulse.app.data.backup.BackupRestoreResult
 import com.meterpulse.app.data.backup.LocalBackupRepository
+import com.meterpulse.app.data.backup.SafTreeBackupStore
 import com.meterpulse.app.data.csv.CsvExportResult
 import com.meterpulse.app.data.csv.CsvPortabilityRepository
 import com.meterpulse.app.data.homeassistant.HaSyncExecutionResult
 import com.meterpulse.app.data.homeassistant.HomeAssistantSyncRepository
+import com.meterpulse.app.data.reminder.ReminderNotificationManager
+import com.meterpulse.app.data.reminder.ReminderWorkScheduler
+import com.meterpulse.app.domain.backup.AutoBackupConfig
+import com.meterpulse.app.domain.backup.AutoBackupMode
 import com.meterpulse.app.domain.backup.BackupSummary
 import com.meterpulse.app.domain.backup.MeterPulseBackupV1
 import com.meterpulse.app.domain.csv.CsvDelimiter
@@ -19,7 +26,11 @@ import com.meterpulse.app.domain.homeassistant.HaSyncErrorCode
 import com.meterpulse.app.domain.homeassistant.HomeAssistantConfig
 import com.meterpulse.app.domain.model.MeterType
 import com.meterpulse.app.domain.model.MeterWithRegisters
+import com.meterpulse.app.domain.reminder.ReminderConfig
+import com.meterpulse.app.domain.reminder.ReminderDaySpec
+import com.meterpulse.app.domain.repository.AutoBackupRepository
 import com.meterpulse.app.domain.repository.MeterRepository
+import com.meterpulse.app.domain.repository.ReminderRepository
 import com.meterpulse.app.domain.time.TimeProvider
 import dagger.hilt.android.lifecycle.HiltViewModel
 import javax.inject.Inject
@@ -60,6 +71,8 @@ data class SettingsUiState(
     val pendingRestore: PendingBackupRestoreState? = null,
     val haConfig: HomeAssistantConfig = HomeAssistantConfig(),
     val haHasToken: Boolean = false,
+    val reminderConfig: ReminderConfig = ReminderConfig(),
+    val autoBackupConfig: AutoBackupConfig = AutoBackupConfig(),
 )
 
 sealed interface SettingsEvent {
@@ -82,7 +95,22 @@ sealed interface SettingsEvent {
     data class BackupInspectIntegrityFailed(val issueCount: Int, val firstDetail: String) : SettingsEvent
     data class HaSyncSucceeded(val importedCount: Int, val skippedCount: Int) : SettingsEvent
     data class HaSyncFailed(val errorCode: HaSyncErrorCode, val detail: String?) : SettingsEvent
+    data object ReminderTestSent : SettingsEvent
+    data object ReminderTestPermissionMissing : SettingsEvent
+    data class AutoBackupFolderConnected(val folderName: String) : SettingsEvent
+    data object AutoBackupFolderPermissionFailed : SettingsEvent
+    data object AutoBackupFolderDisconnected : SettingsEvent
+    data class AutoBackupRunSucceeded(val fileName: String, val prunedCount: Int) : SettingsEvent
+    data object AutoBackupRunPermissionRevoked : SettingsEvent
+    data class AutoBackupRunFailed(val reason: String?) : SettingsEvent
 }
+
+private data class SettingsAuxState(
+    val haConfig: HomeAssistantConfig,
+    val haHasToken: Boolean,
+    val reminderConfig: ReminderConfig,
+    val autoBackupConfig: AutoBackupConfig,
+)
 
 @HiltViewModel
 class SettingsViewModel @Inject constructor(
@@ -90,6 +118,12 @@ class SettingsViewModel @Inject constructor(
     private val csvRepository: CsvPortabilityRepository,
     private val backupRepository: LocalBackupRepository,
     private val haSyncRepository: HomeAssistantSyncRepository,
+    private val reminderRepository: ReminderRepository,
+    private val reminderWorkScheduler: ReminderWorkScheduler,
+    private val reminderNotificationManager: ReminderNotificationManager,
+    private val autoBackupRepository: AutoBackupRepository,
+    private val autoBackupWorkScheduler: AutoBackupWorkScheduler,
+    private val safTreeBackupStore: SafTreeBackupStore,
     private val timeProvider: TimeProvider,
 ) : ViewModel() {
 
@@ -109,22 +143,161 @@ class SettingsViewModel @Inject constructor(
         combine(
             haSyncRepository.observeConfig(),
             haSyncRepository.observeHasToken(),
-            ::Pair,
+            reminderRepository.observeConfig(),
+            autoBackupRepository.observeConfig(),
+            ::SettingsAuxState,
         ),
-    ) { meters, busy, exportDialog, pendingRestore, (haConfig, haHasToken) ->
+    ) { meters, busy, exportDialog, pendingRestore, aux ->
         SettingsUiState(
             supplyPointOptions = buildSupplyPointOptions(meters),
             isBusy = busy,
             csvExportDialog = exportDialog,
             pendingRestore = pendingRestore,
-            haConfig = haConfig,
-            haHasToken = haHasToken,
+            haConfig = aux.haConfig,
+            haHasToken = aux.haHasToken,
+            reminderConfig = aux.reminderConfig,
+            autoBackupConfig = aux.autoBackupConfig,
         )
     }.stateIn(
         scope = viewModelScope,
         started = SharingStarted.WhileSubscribed(5_000),
         initialValue = SettingsUiState(),
     )
+
+    fun setReadingReminderEnabled(enabled: Boolean) {
+        viewModelScope.launch {
+            reminderRepository.setReadingReminderEnabled(enabled)
+            val updated = reminderRepository.getConfig()
+            reminderWorkScheduler.syncReadingReminder(updated)
+        }
+    }
+
+    fun updateReadingSchedule(daySpec: ReminderDaySpec, hour: Int, minute: Int) {
+        viewModelScope.launch {
+            reminderRepository.setReadingSchedule(daySpec = daySpec, hour = hour, minute = minute)
+            val updated = reminderRepository.getConfig()
+            reminderWorkScheduler.syncReadingReminder(updated)
+        }
+    }
+
+    fun setContractReminderEnabled(enabled: Boolean) {
+        viewModelScope.launch {
+            reminderRepository.setContractReminderEnabled(enabled)
+            val updatedReminder = reminderRepository.getConfig()
+            val backupConfig = autoBackupRepository.getConfig()
+            reminderWorkScheduler.syncDailyMaintenanceCheck(
+                contractReminderEnabled = updatedReminder.contractReminderEnabled,
+                backupReminderEnabled = backupConfig.reminderEnabled,
+            )
+        }
+    }
+
+    fun updateContractLeadDays(leadDays: Int) {
+        viewModelScope.launch {
+            reminderRepository.setContractLeadDays(leadDays)
+            val updatedReminder = reminderRepository.getConfig()
+            val backupConfig = autoBackupRepository.getConfig()
+            reminderWorkScheduler.syncDailyMaintenanceCheck(
+                contractReminderEnabled = updatedReminder.contractReminderEnabled,
+                backupReminderEnabled = backupConfig.reminderEnabled,
+            )
+        }
+    }
+
+    fun setBackupReminderEnabled(enabled: Boolean) {
+        viewModelScope.launch {
+            autoBackupRepository.setReminderEnabled(enabled)
+            val reminderConfig = reminderRepository.getConfig()
+            val updatedBackup = autoBackupRepository.getConfig()
+            reminderWorkScheduler.syncDailyMaintenanceCheck(
+                contractReminderEnabled = reminderConfig.contractReminderEnabled,
+                backupReminderEnabled = updatedBackup.reminderEnabled,
+            )
+        }
+    }
+
+    fun onAutoBackupFolderSelected(treeUri: Uri?) {
+        if (treeUri == null) return
+        viewModelScope.launch {
+            val previousUri = autoBackupRepository.getConfig().treeUri
+            val granted = safTreeBackupStore.takePersistableTreePermission(treeUri)
+            if (!granted) {
+                _events.emit(SettingsEvent.AutoBackupFolderPermissionFailed)
+                return@launch
+            }
+            val newUriString = treeUri.toString()
+            if (previousUri != null && previousUri != newUriString) {
+                safTreeBackupStore.releasePersistableTreePermissionSafely(previousUri)
+            }
+            val displayName = safTreeBackupStore.resolveFolderDisplayName(treeUri)
+            autoBackupRepository.setFolder(treeUri = newUriString, displayName = displayName)
+            val updated = autoBackupRepository.getConfig()
+            autoBackupWorkScheduler.syncSchedule(updated)
+            _events.emit(SettingsEvent.AutoBackupFolderConnected(displayName))
+        }
+    }
+
+    fun disconnectAutoBackupFolder() {
+        viewModelScope.launch {
+            val previousUri = autoBackupRepository.getConfig().treeUri
+            autoBackupWorkScheduler.cancelAll()
+            autoBackupRepository.clearFolder()
+            safTreeBackupStore.releasePersistableTreePermissionSafely(previousUri)
+            _events.emit(SettingsEvent.AutoBackupFolderDisconnected)
+        }
+    }
+
+    fun setAutoBackupMode(mode: AutoBackupMode) {
+        viewModelScope.launch {
+            autoBackupRepository.setMode(mode)
+            val updated = autoBackupRepository.getConfig()
+            autoBackupWorkScheduler.syncSchedule(updated)
+        }
+    }
+
+    fun setAutoBackupRetention(retentionCount: Int) {
+        viewModelScope.launch {
+            autoBackupRepository.setRetentionCount(retentionCount)
+        }
+    }
+
+    fun triggerAutoBackupNow() {
+        viewModelScope.launch {
+            val config = autoBackupRepository.getConfig()
+            val uriString = config.treeUri ?: return@launch
+            val treeUri = runCatching { Uri.parse(uriString) }.getOrNull() ?: return@launch
+            isBusyFlow.value = true
+            try {
+                when (val result = backupRepository.exportAutoBackupToTree(treeUri, config.retentionCount)) {
+                    is AutoBackupExecutionResult.Success ->
+                        _events.emit(
+                            SettingsEvent.AutoBackupRunSucceeded(
+                                fileName = result.fileName,
+                                prunedCount = result.prunedCount,
+                            ),
+                        )
+                    is AutoBackupExecutionResult.PermissionRevoked ->
+                        _events.emit(SettingsEvent.AutoBackupRunPermissionRevoked)
+                    is AutoBackupExecutionResult.WriteError ->
+                        _events.emit(SettingsEvent.AutoBackupRunFailed(result.reason))
+                }
+            } finally {
+                isBusyFlow.value = false
+            }
+        }
+    }
+
+    fun sendDebugTestReadingReminder() {
+        viewModelScope.launch {
+            val activeMeterNames = uiState.value.supplyPointOptions.map { it.meterName }
+            val posted = reminderNotificationManager.showReadingReminder(activeMeterNames)
+            if (posted) {
+                _events.emit(SettingsEvent.ReminderTestSent)
+            } else {
+                _events.emit(SettingsEvent.ReminderTestPermissionMissing)
+            }
+        }
+    }
 
     fun triggerHomeAssistantSyncNow() {
         viewModelScope.launch {

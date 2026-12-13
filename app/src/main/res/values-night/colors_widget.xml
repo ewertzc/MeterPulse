@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <color name="widget_preview_surface">#FF000000</color>
+    <color name="widget_preview_border">#FF262B35</color>
+    <color name="widget_preview_on_surface">#FFF3F4F6</color>
+    <color name="widget_preview_on_surface_variant">#FF9CA3AF</color>
+    <color name="widget_preview_credit_bg">#FF052E22</color>
+    <color name="widget_preview_credit_fg">#FF34D399</color>
+    <color name="widget_preview_cta_bg">#FF1C2029</color>
+    <color name="widget_preview_cta_fg">#FFF3F4F6</color>
+</resources>
