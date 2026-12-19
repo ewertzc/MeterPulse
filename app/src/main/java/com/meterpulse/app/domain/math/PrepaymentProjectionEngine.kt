@@ -66,6 +66,7 @@ data class PrepaymentProjectionResult(
     val projectedBalanceEur: BigDecimal?,
     val projectedCoverageRatio: BigDecimal?,
     val recommendedMonthlyPrepaymentEur: BigDecimal?,
+    val prepaymentRecommendation: PrepaymentRecommendation? = null,
 ) {
     val isExpectedCredit: Boolean
         get() = (projectedBalanceEur ?: BigDecimal.ZERO) > BigDecimal.ZERO
@@ -84,6 +85,18 @@ object PrepaymentProjectionEngine {
         thresholds: PrepaymentThresholds = PrepaymentThresholds(),
     ): PrepaymentProjectionResult {
         val nativeUnit = meterType.defaultRegisterRoles.first().unit
+        if (meterType == MeterType.BALCONY_SOLAR) {
+            return buildNonProjectedResult(
+                status = PrepaymentTrafficLight.NO_CONTRACT_DATA,
+                costStatus = CostCalculationStatus.NO_TARIFF_DATA,
+                billingCycle = null,
+                asOfDate = asOfDate,
+                meterType = meterType,
+                nativeUnit = nativeUnit,
+                timelinesByRole = timelinesByRole,
+                observationWindow = null,
+            )
+        }
         val (resolvedPeriods, overlaps) = TariffCostCalculator.resolveAndValidatePeriods(contracts)
 
         if (overlaps.isNotEmpty()) {
@@ -287,6 +300,15 @@ object PrepaymentProjectionEngine {
                 )
         }
 
+        val prepaymentRecommendation = PrepaymentRecommendationCalculator.calculate(
+            status = trafficLight,
+            billingCycle = billingCycle,
+            asOfDate = asOfDate,
+            anchorContract = anchorContract,
+            sortedPeriods = resolvedPeriods,
+            projectedNetCostEur = projectedNetCost,
+        )
+
         return PrepaymentProjectionResult(
             status = trafficLight,
             costStatus = costResult.status,
@@ -307,6 +329,7 @@ object PrepaymentProjectionEngine {
             projectedBalanceEur = projectedBalanceEur,
             projectedCoverageRatio = coverageRatio,
             recommendedMonthlyPrepaymentEur = recommendedMonthly,
+            prepaymentRecommendation = prepaymentRecommendation,
         )
     }
 

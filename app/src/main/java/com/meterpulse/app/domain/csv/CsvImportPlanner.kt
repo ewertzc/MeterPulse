@@ -356,6 +356,11 @@ object CsvImportPlanner {
         if (register.obisCode?.trim()?.equals(norm, ignoreCase = true) == true) return true
         if (register.role.name.equals(norm, ignoreCase = true)) return true
         if (register.role.displayNameDe.equals(norm, ignoreCase = true)) return true
+        if (register.role == com.meterpulse.app.domain.model.RegisterRole.SOLAR_GENERATION &&
+            norm.equals("Solar Generation", ignoreCase = true)
+        ) {
+            return true
+        }
         if (register.role.defaultObisCode?.equals(norm, ignoreCase = true) == true) return true
         return false
     }

@@ -9,6 +9,7 @@ enum class ReminderLaunchAction {
     OPEN_OVERVIEW,
     OPEN_QUICK_READING,
     OPEN_SCANNER,
+    OPEN_METER_ROUND,
     OPEN_CREATE_METER,
     OPEN_CONTRACTS,
     OPEN_SETTINGS,

@@ -183,7 +183,8 @@ class AnnualReportPdfRenderer @Inject constructor(
         paints: PdfPaints,
     ) {
         val sharesHeight = if (report.mediumShares.isNotEmpty()) 26f else 0f
-        val blockHeight = 76f + sharesHeight
+        val solarSavingsHeight = if (report.totalSolarSavingsEur != null) 20f else 0f
+        val blockHeight = 76f + sharesHeight + solarSavingsHeight
         writer.ensureSpace(blockHeight)
 
         writer.drawText(
@@ -252,6 +253,15 @@ class AnnualReportPdfRenderer @Inject constructor(
             val label = "${context.getString(R.string.pdf_summary_cost_mix)}: $sharesSummary"
             writer.drawText(label, MARGIN_LEFT, writer.cursorY + 10f, paints.bodySmall, CONTENT_WIDTH)
             writer.cursorY += 20f
+        }
+
+        if (report.totalSolarSavingsEur != null) {
+            val savingsNote = context.getString(
+                R.string.pdf_summary_balcony_solar_savings,
+                formatter.formatCurrency(report.totalSolarSavingsEur),
+            )
+            writer.drawText(savingsNote, MARGIN_LEFT, writer.cursorY + 10f, paints.bodySmall, CONTENT_WIDTH)
+            writer.cursorY += 18f
         }
 
         writer.cursorY += 6f
@@ -350,7 +360,9 @@ class AnnualReportPdfRenderer @Inject constructor(
             left = leftX,
             width = colWidth,
             y = leftY,
-            label = context.getString(R.string.pdf_metric_consumption),
+            label = context.getString(
+                if (section.meterType.isBalconySolar) R.string.pdf_metric_generation else R.string.pdf_metric_consumption,
+            ),
             value = totalConsumptionStr,
             paints = paints,
             boldValue = true,
@@ -403,71 +415,114 @@ class AnnualReportPdfRenderer @Inject constructor(
             )
         }
 
-        // Right column: Cost breakdown
+        // Right column: Cost breakdown (or Balcony Solar Savings — cleanly separated from household costs)
         var rightY = blockStartY
-        rightY = drawKeyValueRow(
-            writer = writer,
-            left = rightX,
-            width = colWidth,
-            y = rightY,
-            label = context.getString(R.string.pdf_cost_base),
-            value = section.baseCostEur?.let(formatter::formatCurrency) ?: "–",
-            paints = paints,
-        )
-        rightY = drawKeyValueRow(
-            writer = writer,
-            left = rightX,
-            width = colWidth,
-            y = rightY,
-            label = context.getString(R.string.pdf_cost_energy),
-            value = section.energyCostEur?.let(formatter::formatCurrency) ?: "–",
-            paints = paints,
-        )
-        if (section.feedInCreditEur != null && section.feedInCreditEur > BigDecimal.ZERO) {
+        if (section.meterType.isBalconySolar) {
+            val savingsValueStr = section.solarSavingsEur?.let { savings ->
+                val formatted = formatter.formatCurrency(savings)
+                if (section.solarSavingsEstimated) "~$formatted" else "+$formatted"
+            } ?: "–"
             rightY = drawKeyValueRow(
                 writer = writer,
                 left = rightX,
                 width = colWidth,
                 y = rightY,
-                label = context.getString(R.string.pdf_cost_feed_in_credit),
-                value = formatter.formatCurrency(section.feedInCreditEur.negate(), signed = true),
+                label = context.getString(R.string.pdf_solar_savings_label),
+                value = savingsValueStr,
                 paints = paints,
+                boldValue = true,
             )
-        }
-        if (section.bonusCreditEur != null && section.bonusCreditEur > BigDecimal.ZERO) {
+            val rateStr = section.solarSavingsRateCtPerKwh?.let { rate ->
+                "${formatter.formatReading(rate, maxFractionDigits = 2)} ct/kWh"
+            } ?: "–"
             rightY = drawKeyValueRow(
                 writer = writer,
                 left = rightX,
                 width = colWidth,
                 y = rightY,
-                label = context.getString(R.string.pdf_cost_bonus),
-                value = formatter.formatCurrency(section.bonusCreditEur.negate(), signed = true),
+                label = context.getString(R.string.pdf_solar_rate_label),
+                value = rateStr,
                 paints = paints,
             )
-        }
-        rightY = drawKeyValueRow(
-            writer = writer,
-            left = rightX,
-            width = colWidth,
-            y = rightY,
-            label = context.getString(R.string.pdf_cost_net),
-            value = section.netCostEur?.let(formatter::formatCurrency) ?: "–",
-            paints = paints,
-            boldValue = true,
-        )
-        if (section.prepaymentsEur != null && section.prepaymentsEur > BigDecimal.ZERO) {
-            val balanceSuffix = section.balanceEur?.let {
-                " (${formatter.formatCurrency(it, signed = true)})"
-            }.orEmpty()
+            val basisStr = when {
+                section.solarSavingsEur == null -> context.getString(R.string.pdf_solar_basis_none)
+                section.solarSavingsEstimated -> context.getString(R.string.pdf_solar_basis_auto)
+                else -> context.getString(R.string.pdf_solar_basis_custom)
+            }
             rightY = drawKeyValueRow(
                 writer = writer,
                 left = rightX,
                 width = colWidth,
                 y = rightY,
-                label = context.getString(R.string.pdf_cost_prepayments),
-                value = "${formatter.formatCurrency(section.prepaymentsEur)}$balanceSuffix",
+                label = context.getString(R.string.pdf_solar_basis_label),
+                value = basisStr,
                 paints = paints,
             )
+        } else {
+            rightY = drawKeyValueRow(
+                writer = writer,
+                left = rightX,
+                width = colWidth,
+                y = rightY,
+                label = context.getString(R.string.pdf_cost_base),
+                value = section.baseCostEur?.let(formatter::formatCurrency) ?: "–",
+                paints = paints,
+            )
+            rightY = drawKeyValueRow(
+                writer = writer,
+                left = rightX,
+                width = colWidth,
+                y = rightY,
+                label = context.getString(R.string.pdf_cost_energy),
+                value = section.energyCostEur?.let(formatter::formatCurrency) ?: "–",
+                paints = paints,
+            )
+            if (section.feedInCreditEur != null && section.feedInCreditEur > BigDecimal.ZERO) {
+                rightY = drawKeyValueRow(
+                    writer = writer,
+                    left = rightX,
+                    width = colWidth,
+                    y = rightY,
+                    label = context.getString(R.string.pdf_cost_feed_in_credit),
+                    value = formatter.formatCurrency(section.feedInCreditEur.negate(), signed = true),
+                    paints = paints,
+                )
+            }
+            if (section.bonusCreditEur != null && section.bonusCreditEur > BigDecimal.ZERO) {
+                rightY = drawKeyValueRow(
+                    writer = writer,
+                    left = rightX,
+                    width = colWidth,
+                    y = rightY,
+                    label = context.getString(R.string.pdf_cost_bonus),
+                    value = formatter.formatCurrency(section.bonusCreditEur.negate(), signed = true),
+                    paints = paints,
+                )
+            }
+            rightY = drawKeyValueRow(
+                writer = writer,
+                left = rightX,
+                width = colWidth,
+                y = rightY,
+                label = context.getString(R.string.pdf_cost_net),
+                value = section.netCostEur?.let(formatter::formatCurrency) ?: "–",
+                paints = paints,
+                boldValue = true,
+            )
+            if (section.prepaymentsEur != null && section.prepaymentsEur > BigDecimal.ZERO) {
+                val balanceSuffix = section.balanceEur?.let {
+                    " (${formatter.formatCurrency(it, signed = true)})"
+                }.orEmpty()
+                rightY = drawKeyValueRow(
+                    writer = writer,
+                    left = rightX,
+                    width = colWidth,
+                    y = rightY,
+                    label = context.getString(R.string.pdf_cost_prepayments),
+                    value = "${formatter.formatCurrency(section.prepaymentsEur)}$balanceSuffix",
+                    paints = paints,
+                )
+            }
         }
 
         writer.cursorY = maxOf(leftY, rightY) + 8f

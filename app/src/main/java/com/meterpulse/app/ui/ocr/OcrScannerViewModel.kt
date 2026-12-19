@@ -7,6 +7,8 @@ import androidx.lifecycle.viewModelScope
 import androidx.navigation.toRoute
 import com.meterpulse.app.data.ocr.OcrFramePacket
 import com.meterpulse.app.data.ocr.ReadingPhotoStorage
+import com.meterpulse.app.domain.math.PlausibilityFinding
+import com.meterpulse.app.domain.math.ReadingPlausibilityChecker
 import com.meterpulse.app.domain.model.MeasurementUnit
 import com.meterpulse.app.domain.model.Reading
 import com.meterpulse.app.domain.model.RegisterRole
@@ -28,6 +30,7 @@ import com.meterpulse.app.ui.navigation.MeterPulseDestination
 import dagger.hilt.android.lifecycle.HiltViewModel
 import java.math.BigDecimal
 import java.time.LocalDate
+import java.util.Locale
 import javax.inject.Inject
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
@@ -81,6 +84,9 @@ data class OcrScannerUiState(
     val alternativeCandidates: List<OcrReadingCandidate> = emptyList(),
     val detectedObisCodes: List<String> = emptyList(),
     val isFrozen: Boolean = false,
+    val isEditingManualValue: Boolean = false,
+    val manualEditText: String = "",
+    val manualEditStatus: OcrPlausibilityStatus? = null,
     val attachProofPhoto: Boolean = true,
     val stagedPhotoPath: String? = null,
     val torchEnabled: Boolean = false,
@@ -95,16 +101,34 @@ data class OcrScannerUiState(
     val activeRegister: OcrRegisterTarget?
         get() = registers.firstOrNull { it.registerId == selectedRegisterId } ?: registers.firstOrNull()
 
+    val manualEditParsedValue: BigDecimal?
+        get() = if (isEditingManualValue) {
+            GermanNumberFormat.parseDecimal(manualEditText)?.takeIf { it >= BigDecimal.ZERO }
+        } else {
+            null
+        }
+
     val effectiveCapturedCount: Int
         get() {
             val map = registers
                 .mapNotNull { reg -> reg.capturedValueText?.let { reg.registerId to it } }
                 .toMap()
                 .toMutableMap()
-            val candidate = selectedCandidate
             val active = activeRegister
-            if (candidate != null && active != null) {
-                map[active.registerId] = GermanNumberFormat.formatInputDecimal(candidate.value)
+            if (active != null) {
+                if (isEditingManualValue) {
+                    val parsed = manualEditParsedValue
+                    if (parsed != null) {
+                        map[active.registerId] = GermanNumberFormat.formatInputDecimal(parsed)
+                    } else {
+                        map.remove(active.registerId)
+                    }
+                } else {
+                    val candidate = selectedCandidate
+                    if (candidate != null) {
+                        map[active.registerId] = GermanNumberFormat.formatInputDecimal(candidate.value)
+                    }
+                }
             }
             return map.size
         }
@@ -128,6 +152,9 @@ private data class OcrInternalState(
     val alternativeCandidates: List<OcrReadingCandidate> = emptyList(),
     val detectedObisCodes: List<String> = emptyList(),
     val isFrozen: Boolean = false,
+    val isEditingManualValue: Boolean = false,
+    val manualEditText: String = "",
+    val manualEditStatus: OcrPlausibilityStatus? = null,
     val attachProofPhoto: Boolean = true,
     val stagedPhotoPath: String? = null,
     val torchEnabled: Boolean = false,
@@ -226,6 +253,9 @@ class OcrScannerViewModel @Inject constructor(
             alternativeCandidates = state.alternativeCandidates,
             detectedObisCodes = state.detectedObisCodes,
             isFrozen = state.isFrozen,
+            isEditingManualValue = state.isEditingManualValue,
+            manualEditText = state.manualEditText,
+            manualEditStatus = state.manualEditStatus,
             attachProofPhoto = state.attachProofPhoto,
             stagedPhotoPath = state.stagedPhotoPath,
             torchEnabled = state.torchEnabled,
@@ -250,6 +280,9 @@ class OcrScannerViewModel @Inject constructor(
             it.copy(
                 scanMode = mode,
                 isFrozen = false,
+                isEditingManualValue = false,
+                manualEditText = "",
+                manualEditStatus = null,
                 isAnalyzingStill = false,
                 frozenPreviewBitmap = null,
                 isFromGallery = false,
@@ -290,14 +323,24 @@ class OcrScannerViewModel @Inject constructor(
         val activeRegId = resolveActiveRegisterId(current)
         if (activeRegId == registerId) return
 
-        // Preserve any locked/frozen/selected candidate from the register we are leaving
+        // Preserve any locked/frozen/selected or manually edited value from the register we are leaving
         // so multi-register meters (HT/NT or PV 1.8.0/2.8.0) can be scanned sequentially in one session.
         val updatedCaptured = current.capturedValuesByRegister.toMutableMap()
-        val leavingCandidate = current.selectedCandidate
-        if (activeRegId != null && leavingCandidate != null &&
-            (current.isFrozen || current.stabilityState == OcrStabilityState.LOCKED)
-        ) {
-            updatedCaptured[activeRegId] = GermanNumberFormat.formatInputDecimal(leavingCandidate.value)
+        if (activeRegId != null) {
+            if (current.isEditingManualValue) {
+                val edited = GermanNumberFormat.parseDecimal(current.manualEditText)
+                    ?.takeIf { it >= BigDecimal.ZERO }
+                if (edited != null) {
+                    updatedCaptured[activeRegId] = GermanNumberFormat.formatInputDecimal(edited)
+                }
+            } else {
+                val leavingCandidate = current.selectedCandidate
+                if (leavingCandidate != null &&
+                    (current.isFrozen || current.stabilityState == OcrStabilityState.LOCKED)
+                ) {
+                    updatedCaptured[activeRegId] = GermanNumberFormat.formatInputDecimal(leavingCandidate.value)
+                }
+            }
         }
 
         stabilizer.reset()
@@ -311,6 +354,9 @@ class OcrScannerViewModel @Inject constructor(
                 alternativeCandidates = emptyList(),
                 detectedObisCodes = emptyList(),
                 isFrozen = false,
+                isEditingManualValue = false,
+                manualEditText = "",
+                manualEditStatus = null,
                 isAnalyzingStill = false,
                 frozenPreviewBitmap = null,
                 isFromGallery = false,
@@ -365,12 +411,25 @@ class OcrScannerViewModel @Inject constructor(
             (top.normalizedBounds == null || (top.normalizedBounds.height >= 0.30f && top.normalizedBounds.centerX >= 0.25f))
         val isPlausibleMain = top.plausibilityStatus == OcrPlausibilityStatus.PLAUSIBLE || strongWithoutHistory
 
+        val latestPositiveValue = context.existingReadings
+            .maxWithOrNull(compareBy<Reading>({ it.readingDate }, { it.recordedAtEpochMillis }, { it.id }))
+            ?.value
+            ?.takeIf { it > BigDecimal.ZERO }
+        val magnitudeDiff = latestPositiveValue?.let { latest ->
+            kotlin.math.abs(top.value.toBigInteger().toString().length - latest.toBigInteger().toString().length)
+        }
+        val relativeDist = latestPositiveValue?.let { latest ->
+            top.value.subtract(latest).abs().toFloat() / latest.toFloat().coerceAtLeast(1f)
+        }
+
         return OcrPassAssessment(
             hasCandidate = true,
             isPlausibleMainCandidate = isPlausibleMain,
             topScore = top.score,
             topRawDigits = topRawDigits,
             topHasExplicitDecimal = topHasExplicitDecimal,
+            magnitudeDiffFromLatest = magnitudeDiff,
+            relativeDistanceFromLatest = relativeDist,
         )
     }
 
@@ -384,6 +443,8 @@ class OcrScannerViewModel @Inject constructor(
         debugPreviewBitmap: Bitmap? = null,
         frozenPreviewBitmap: Bitmap? = null,
         isFromGallery: Boolean = false,
+        secondaryRawText: String? = null,
+        secondaryElements: List<OcrTextElement> = emptyList(),
     ): Boolean {
         val current = internalState.value
         if (current.isFrozen && !isManualTrigger) {
@@ -414,12 +475,23 @@ class OcrScannerViewModel @Inject constructor(
             asOfDate = today,
         )
 
-        val parseResult = MeterOcrParser.parse(
+        val primaryParseResult = MeterOcrParser.parse(
             rawText = rawText,
             context = context,
             elements = elements,
             roiAspectRatio = roiAspectRatio,
         )
+        val secondaryParseResult = if (!secondaryRawText.isNullOrBlank() || secondaryElements.isNotEmpty()) {
+            MeterOcrParser.parse(
+                rawText = secondaryRawText.orEmpty(),
+                context = context,
+                elements = secondaryElements,
+                roiAspectRatio = roiAspectRatio,
+            )
+        } else {
+            null
+        }
+        val parseResult = MeterOcrParser.mergePassResults(primaryParseResult, secondaryParseResult)
 
         val nextDebugSnapshot = if (current.debugOverlayEnabled) {
             OcrDebugSnapshot(
@@ -457,6 +529,9 @@ class OcrScannerViewModel @Inject constructor(
             internalState.update {
                 it.copy(
                     isFrozen = true,
+                    isEditingManualValue = false,
+                    manualEditText = "",
+                    manualEditStatus = null,
                     isAnalyzingStill = false,
                     frozenPreviewBitmap = frozenPreviewBitmap ?: it.frozenPreviewBitmap,
                     isFromGallery = isFromGallery,
@@ -523,6 +598,8 @@ class OcrScannerViewModel @Inject constructor(
             debugPreviewBitmap = packet.debugPreviewBitmap,
             frozenPreviewBitmap = packet.frozenPreviewBitmap,
             isFromGallery = packet.isFromGallery,
+            secondaryRawText = packet.secondaryRawText,
+            secondaryElements = packet.secondaryElements,
         )
 
         val fullFrameBitmap = packet.fullFrameForProof
@@ -563,9 +640,89 @@ class OcrScannerViewModel @Inject constructor(
             it.copy(
                 selectedCandidate = candidate,
                 isFrozen = true,
+                isEditingManualValue = false,
+                manualEditText = "",
+                manualEditStatus = null,
                 stabilityState = OcrStabilityState.LOCKED,
                 consistentHitCount = it.requiredHitCount,
             )
+        }
+    }
+
+    /**
+     * Opens fast 1-tap inline editing in the Frozen-Preview review card, pre-filling the raw
+     * editable reading value without thousands separators or unit (e.g. `1574` or `1234,5`).
+     */
+    fun startManualEdit(locale: Locale = Locale.getDefault()) {
+        val current = internalState.value
+        val initialText = current.selectedCandidate?.value?.let {
+            GermanNumberFormat.formatEditableDecimal(it, locale)
+        }.orEmpty()
+        val parsed = GermanNumberFormat.parseDecimal(initialText)?.takeIf { it >= BigDecimal.ZERO }
+        val status = parsed?.let { evaluateManualPlausibility(it, current) }
+        internalState.update {
+            it.copy(
+                isFrozen = true,
+                isEditingManualValue = true,
+                manualEditText = initialText,
+                manualEditStatus = status,
+            )
+        }
+    }
+
+    fun updateManualEditText(raw: String) {
+        if (raw.length > MAX_MANUAL_EDIT_CHARS) return
+        val filtered = raw.filter { it in '0'..'9' || it == ',' || it == '.' }
+        val current = internalState.value
+        val parsed = GermanNumberFormat.parseDecimal(filtered)?.takeIf { it >= BigDecimal.ZERO }
+        val status = parsed?.let { evaluateManualPlausibility(it, current) }
+        internalState.update {
+            it.copy(
+                isEditingManualValue = true,
+                manualEditText = filtered,
+                manualEditStatus = status,
+            )
+        }
+    }
+
+    fun cancelManualEdit() {
+        internalState.update {
+            it.copy(
+                isEditingManualValue = false,
+                manualEditText = "",
+                manualEditStatus = null,
+            )
+        }
+    }
+
+    private fun evaluateManualPlausibility(
+        value: BigDecimal,
+        state: OcrInternalState,
+    ): OcrPlausibilityStatus? {
+        val activeTarget = resolveActiveTarget(state) ?: return null
+        val existingReadings = latestReadingsByRegister.value[activeTarget.registerId].orEmpty()
+        if (existingReadings.isEmpty()) return OcrPlausibilityStatus.NO_HISTORY
+
+        val today = timeProvider.today()
+        val report = ReadingPlausibilityChecker.check(
+            candidateDate = today,
+            candidateValue = value,
+            isRolloverMarked = false,
+            existingReadings = existingReadings,
+            registerRole = activeTarget.role,
+            rolloverDigits = activeTarget.rolloverDigits,
+            asOfDate = today,
+        )
+        if (report.hasErrors) return OcrPlausibilityStatus.IMPLAUSIBLE
+        val hasBackwards = report.findings.any {
+            it is PlausibilityFinding.BackwardsReading || it is PlausibilityFinding.ExceedsNextReading
+        }
+        val hasJump = report.findings.any { it is PlausibilityFinding.ImplausibleJump }
+        val hasRollover = report.findings.any { it is PlausibilityFinding.LikelyRolloverDetected }
+        return if (!hasBackwards && !hasJump && !hasRollover) {
+            OcrPlausibilityStatus.PLAUSIBLE
+        } else {
+            OcrPlausibilityStatus.WARNING
         }
     }
 
@@ -582,6 +739,9 @@ class OcrScannerViewModel @Inject constructor(
         internalState.update {
             it.copy(
                 isFrozen = false,
+                isEditingManualValue = false,
+                manualEditText = "",
+                manualEditStatus = null,
                 isAnalyzingStill = false,
                 frozenPreviewBitmap = null,
                 isFromGallery = false,
@@ -658,9 +818,21 @@ class OcrScannerViewModel @Inject constructor(
         val current = internalState.value
         val activeRegId = resolveActiveRegisterId(current)
         val mergedValues = current.capturedValuesByRegister.toMutableMap()
-        val candidate = current.selectedCandidate
-        if (activeRegId != null && candidate != null) {
-            mergedValues[activeRegId] = GermanNumberFormat.formatInputDecimal(candidate.value)
+        if (activeRegId != null) {
+            if (current.isEditingManualValue) {
+                val parsedManual = GermanNumberFormat.parseDecimal(current.manualEditText)
+                    ?.takeIf { it >= BigDecimal.ZERO }
+                if (parsedManual != null) {
+                    mergedValues[activeRegId] = GermanNumberFormat.formatInputDecimal(parsedManual)
+                } else {
+                    mergedValues.remove(activeRegId)
+                }
+            } else {
+                val candidate = current.selectedCandidate
+                if (candidate != null) {
+                    mergedValues[activeRegId] = GermanNumberFormat.formatInputDecimal(candidate.value)
+                }
+            }
         }
         if (mergedValues.isEmpty()) return null
 
@@ -728,5 +900,6 @@ class OcrScannerViewModel @Inject constructor(
         const val DEFAULT_SCANNER_ZOOM_RATIO: Float = 2f
         const val MAX_SCANNER_ZOOM_RATIO: Float = 4f
         private const val MAX_DEBUG_RAW_CHARS: Int = 80
+        private const val MAX_MANUAL_EDIT_CHARS: Int = 16
     }
 }

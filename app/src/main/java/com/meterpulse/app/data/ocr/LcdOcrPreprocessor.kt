@@ -58,6 +58,7 @@ class ProcessedLcdPixelBuffer(
     val contentWidth: Int,
     val contentHeight: Int,
     val binaryPixels: IntArray,
+    val segmentationBinaryPixels: IntArray = binaryPixels,
 )
 
 /**
@@ -71,6 +72,7 @@ class ProcessedLcdBitmap(
     val contentWidth: Int,
     val contentHeight: Int,
     val binaryPixels: IntArray,
+    val segmentationBinaryPixels: IntArray = binaryPixels,
 )
 
 /**
@@ -144,6 +146,7 @@ object LcdOcrPreprocessor {
             contentWidth = buffer.contentWidth,
             contentHeight = buffer.contentHeight,
             binaryPixels = buffer.binaryPixels,
+            segmentationBinaryPixels = buffer.segmentationBinaryPixels,
         )
     }
 
@@ -266,13 +269,18 @@ object LcdOcrPreprocessor {
 
         // 7. Separable dark dilation (closes 7-segment gaps) + gentle 3×3 cross closing erosion
         //    (keeps bridged segment corners solid while preserving crisp separation between digits).
-        val dilated = dilateBoxSeparable(preCleaned, targetW, targetH, profile.dilationRadius)
+        val dilated = dilateBoxSeparable(
+            mask = preCleaned,
+            width = targetW,
+            height = targetH,
+            radiusX = profile.dilationRadius,
+            radiusY = profile.dilationRadius,
+        )
         val closed = erodeCross3x3(dilated, targetW, targetH)
 
         // 8. Post-dilation Connected-Components cleanup:
-        //    - Now that 7-segment digits are fused, strip any remaining wide frame bars
-        //      (width > 25 % of ROI or width/height > 2.0), wide top/bottom edge components,
-        //      and speckles (height < 14 % of ROI height or tiny pixel area).
+        //    - Strip wide frame bars, wide border-touching artifacts, and speckles while keeping
+        //      full-height fused "<digit>kWh" blobs intact for SevenSegmentDecoder's right-split.
         val cleaned = removeNonDigitComponents(
             mask = closed,
             width = targetW,
@@ -280,20 +288,49 @@ object LcdOcrPreprocessor {
             isPostDilation = true,
         )
 
+        // 8b. Anisotropic closing for SevenSegmentDecoder segmentation: caps horizontal dilation
+        //     at radiusX <= 2 while preserving full vertical radiusY, preventing STRONG's 3 px
+        //     horizontal growth from bridging the gap between the rightmost digit ('6') and 'kWh'
+        //     while still bridging internal 3–4 px 7-segment corner gaps cleanly.
+        val segRadiusX = min(profile.dilationRadius, 2)
+        val segCleaned = if (segRadiusX == profile.dilationRadius) {
+            cleaned
+        } else {
+            val segDilated = dilateBoxSeparable(
+                mask = preCleaned,
+                width = targetW,
+                height = targetH,
+                radiusX = segRadiusX,
+                radiusY = profile.dilationRadius,
+            )
+            val segClosed = erodeCross3x3(segDilated, targetW, targetH)
+            removeNonDigitComponents(
+                mask = segClosed,
+                width = targetW,
+                height = targetH,
+                isPostDilation = true,
+            )
+        }
+
         // 9. Render cleaned binary mask into pure black-on-white ARGB buffer with quiet-zone padding
-        //    and expose the clean inner-ROI IntArray binaryPixels (1 = black, 0 = white).
+        //    and expose both binaryPixels (full closing) and segmentationBinaryPixels (low-horiz).
         val outW = targetW + QUIET_ZONE_PX * 2
         val outH = targetH + QUIET_ZONE_PX * 2
         val outPixels = IntArray(outW * outH) { WHITE_ARGB }
         val binaryPixels = IntArray(targetW * targetH)
+        val segmentationBinaryPixels = IntArray(targetW * targetH)
 
         for (y in 0 until targetH) {
             val srcRowOffset = y * targetW
             val dstRowOffset = (y + QUIET_ZONE_PX) * outW + QUIET_ZONE_PX
             for (x in 0 until targetW) {
-                if (cleaned[srcRowOffset + x].toInt() != 0) {
+                val srcIdx = srcRowOffset + x
+                if (cleaned[srcIdx].toInt() != 0) {
                     outPixels[dstRowOffset + x] = BLACK_ARGB
-                    binaryPixels[srcRowOffset + x] = 1
+                    binaryPixels[srcIdx] = 1
+                }
+                if (segCleaned[srcIdx].toInt() != 0) {
+                    segmentationBinaryPixels[srcIdx] = 1
                 }
             }
         }
@@ -307,6 +344,7 @@ object LcdOcrPreprocessor {
             contentWidth = targetW,
             contentHeight = targetH,
             binaryPixels = binaryPixels,
+            segmentationBinaryPixels = segmentationBinaryPixels,
         )
     }
 
@@ -707,7 +745,15 @@ object LcdOcrPreprocessor {
             val shouldRemove = if (isPostDilation) {
                 val inOuterHorizontalMargin = minX <= (width * 0.15f).roundToInt() ||
                     maxX >= (width * 0.85f).roundToInt()
-                val isWideBar = compW > maxAllowedWidth || aspect > MAX_COMPONENT_ASPECT_RATIO
+                // Preserve non-border full-height fused "<digit>kWh" blobs up to 38 % width and
+                // aspect <= 2.0 so SevenSegmentDecoder's geometric right-split safety net can cleanly
+                // separate the rightmost digit from the unit while bezel bars are still stripped.
+                val isFusedDigitUnitCandidate = !touchesVerticalBorder &&
+                    compH >= (height * 0.34f).roundToInt() &&
+                    aspect <= MAX_COMPONENT_ASPECT_RATIO &&
+                    compW <= (width * 0.38f).roundToInt()
+                val isWideBar = (compW > maxAllowedWidth && !isFusedDigitUnitCandidate) ||
+                    aspect > MAX_COMPONENT_ASPECT_RATIO
                 val isBorderWideArtifact = touchesVerticalBorder &&
                     (compW > borderWidePostThreshold || aspect > 1.35f)
                 val isThinVerticalBezelLine = compH >= (height * 0.72f).roundToInt() &&
@@ -903,48 +949,53 @@ object LcdOcrPreprocessor {
     }
 
     /**
-     * Exact O(W·H) separable box dark dilation using sliding counts.
+     * Exact O(W·H) separable box dark dilation with independent horizontal/vertical radii.
      */
     private fun dilateBoxSeparable(
         mask: ByteArray,
         width: Int,
         height: Int,
-        radius: Int,
+        radiusX: Int,
+        radiusY: Int,
     ): ByteArray {
-        if (radius <= 0) return mask.copyOf()
-        val horiz = ByteArray(width * height)
-        val out = ByteArray(width * height)
+        if (radiusX <= 0 && radiusY <= 0) return mask.copyOf()
+        val horiz = if (radiusX <= 0) mask.copyOf() else ByteArray(width * height)
+        val out = if (radiusY <= 0) horiz else ByteArray(width * height)
 
         // Horizontal 1D dilation
-        for (y in 0 until height) {
-            val row = y * width
-            var count = 0
-            val initEnd = min(width - 1, radius)
-            for (i in 0..initEnd) {
-                count += mask[row + i].toInt()
-            }
-            for (x in 0 until width) {
-                if (count > 0) horiz[row + x] = 1
-                val leaving = x - radius
-                if (leaving >= 0) count -= mask[row + leaving].toInt()
-                val entering = x + radius + 1
-                if (entering < width) count += mask[row + entering].toInt()
+        if (radiusX > 0) {
+            for (y in 0 until height) {
+                val row = y * width
+                var count = 0
+                val initEnd = min(width - 1, radiusX)
+                for (i in 0..initEnd) {
+                    count += mask[row + i].toInt()
+                }
+                for (x in 0 until width) {
+                    if (count > 0) horiz[row + x] = 1
+                    val leaving = x - radiusX
+                    if (leaving >= 0) count -= mask[row + leaving].toInt()
+                    val entering = x + radiusX + 1
+                    if (entering < width) count += mask[row + entering].toInt()
+                }
             }
         }
 
         // Vertical 1D dilation
-        for (x in 0 until width) {
-            var count = 0
-            val initEnd = min(height - 1, radius)
-            for (i in 0..initEnd) {
-                count += horiz[i * width + x].toInt()
-            }
-            for (y in 0 until height) {
-                if (count > 0) out[y * width + x] = 1
-                val leaving = y - radius
-                if (leaving >= 0) count -= horiz[leaving * width + x].toInt()
-                val entering = y + radius + 1
-                if (entering < height) count += horiz[entering * width + x].toInt()
+        if (radiusY > 0) {
+            for (x in 0 until width) {
+                var count = 0
+                val initEnd = min(height - 1, radiusY)
+                for (i in 0..initEnd) {
+                    count += horiz[i * width + x].toInt()
+                }
+                for (y in 0 until height) {
+                    if (count > 0) out[y * width + x] = 1
+                    val leaving = y - radiusY
+                    if (leaving >= 0) count -= horiz[leaving * width + x].toInt()
+                    val entering = y + radiusY + 1
+                    if (entering < height) count += horiz[entering * width + x].toInt()
+                }
             }
         }
         return out

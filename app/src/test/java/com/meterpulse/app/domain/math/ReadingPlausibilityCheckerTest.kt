@@ -145,6 +145,39 @@ class ReadingPlausibilityCheckerTest {
     }
 
     @Test
+    fun `electricity plausibility allows EV full charge within 100 kWh excess but still catches +500 kWh typo`() {
+        val history = listOf(
+            reading(1L, LocalDate.of(2026, 4, 1), "1000.000"),
+            reading(2L, LocalDate.of(2026, 5, 1), "1300.000"), // 10 kWh/day baseline
+        )
+
+        // EV charge: +70 kWh over 2 days (35 kWh/day = 3.5x, excess = 50 kWh <= 100 kWh) -> clean!
+        val evCharge = ReadingPlausibilityChecker.check(
+            candidateDate = LocalDate.of(2026, 5, 3),
+            candidateValue = BigDecimal("1370.000"),
+            isRolloverMarked = false,
+            existingReadings = history,
+            registerRole = RegisterRole.SINGLE_TARIFF,
+            rolloverDigits = 6,
+            asOfDate = today,
+        )
+        assertTrue("EV charge (+70 kWh over 2 days) must stay plausible", evCharge.isClean)
+
+        // Real typo / large jump: +500 kWh over 2 days (250 kWh/day, excess = 480 kWh > 100 kWh) -> ImplausibleJump!
+        val typoJump = ReadingPlausibilityChecker.check(
+            candidateDate = LocalDate.of(2026, 5, 3),
+            candidateValue = BigDecimal("1800.000"),
+            isRolloverMarked = false,
+            existingReadings = history,
+            registerRole = RegisterRole.SINGLE_TARIFF,
+            rolloverDigits = 6,
+            asOfDate = today,
+        )
+        assertTrue(typoJump.hasWarnings)
+        assertTrue(typoJump.findings.any { it is PlausibilityFinding.ImplausibleJump })
+    }
+
+    @Test
     fun `flags negative value, capacity overflow, backdated inconsistency, future date, and duplicate date`() {
         val existing = listOf(
             reading(1L, LocalDate.of(2026, 5, 1), "1000.000"),

@@ -21,6 +21,8 @@ object ReminderScheduleCalculator {
     const val DEFAULT_SNOOZE_HOURS = 24L
     const val DEFAULT_CONTRACT_CHECK_HOUR = 9
     const val DEFAULT_CONTRACT_CHECK_MINUTE = 0
+    const val NOTIFICATION_ID_CONTRACT_BASE = 2000
+    private const val NOTIFICATION_ID_CONTRACT_SLOTS = 100_000L
 
     /**
      * Resolves the calendar date in [yearMonth] for [daySpec].
@@ -189,20 +191,52 @@ object ReminderScheduleCalculator {
 
     /**
      * Discovers upcoming contract tariff-period end dates and billing-cycle closing dates within
-     * `0..leadDays` from [asOfDate], excluding any deadline already recorded in [alreadyNotifiedKeys].
+     * `0..leadDays` from [asOfDate], excluding:
+     * - inactive contracts (`!contract.isActive`),
+     * - contracts whose `supplyPointId` has no active meter when [activeSupplyPointIds] is provided,
+     * - expired contracts whose tariff periods have all ended strictly before [asOfDate],
+     * - future contracts that have not started before the current billing cycle end,
+     * - duplicate `(contractId, kind, dueDate)` keys or duplicate `BILLING_CYCLE_END` notifications
+     *   for the same `(supplyPointId, dueDate)`,
+     * - any deadline already recorded in [alreadyNotifiedKeys] (ensuring at most one reminder per
+     *   contract deadline within the lead window).
      */
     fun findDueContractDeadlines(
         contracts: List<ContractWithPeriods>,
         asOfDate: LocalDate,
         leadDays: Int,
         alreadyNotifiedKeys: Set<String> = emptySet(),
+        activeSupplyPointIds: Set<Long>? = null,
     ): List<ContractDeadlineEvent> {
         val safeLeadDays = leadDays.coerceAtLeast(0).toLong()
         val results = mutableListOf<ContractDeadlineEvent>()
+        val seenKeys = LinkedHashSet<String>(alreadyNotifiedKeys)
 
-        for (cwp in contracts) {
+        val eligibleContracts = contracts
+            .distinctBy { it.contract.id }
+            .filter { cwp ->
+                val contract = cwp.contract
+                if (!contract.isActive) return@filter false
+                if (activeSupplyPointIds != null && contract.supplyPointId !in activeSupplyPointIds) {
+                    return@filter false
+                }
+                val hasCurrentOrFuturePeriod = cwp.tariffPeriods.isEmpty() ||
+                    cwp.tariffPeriods.any { period ->
+                        period.validUntil == null || !period.validUntil.isBefore(asOfDate)
+                    }
+                hasCurrentOrFuturePeriod
+            }
+
+        data class BillingCycleCandidate(
+            val cwp: ContractWithPeriods,
+            val cycleEnd: LocalDate,
+            val daysRemaining: Long,
+        )
+
+        val billingCandidates = mutableListOf<BillingCycleCandidate>()
+
+        for (cwp in eligibleContracts) {
             val contract = cwp.contract
-            if (!contract.isActive) continue
 
             // 1) Bounded tariff period ending soon without a follow-up period covering the next day.
             val sortedPeriods = cwp.tariffPeriods.sortedBy { it.validFrom }
@@ -223,7 +257,7 @@ object ReminderScheduleCalculator {
                     contractId = contract.id,
                     dueDate = endDate,
                 )
-                if (eventKey !in alreadyNotifiedKeys) {
+                if (seenKeys.add(eventKey)) {
                     results.add(
                         ContractDeadlineEvent(
                             eventKey = eventKey,
@@ -246,25 +280,53 @@ object ReminderScheduleCalculator {
             )
             val cycleEnd = billingCycle.endInclusive
             val daysUntilCycleEnd = ChronoUnit.DAYS.between(asOfDate, cycleEnd)
-            if (daysUntilCycleEnd in 0L..safeLeadDays) {
-                val eventKey = buildDeadlineKey(
-                    kind = ContractDeadlineKind.BILLING_CYCLE_END,
-                    contractId = contract.id,
-                    dueDate = cycleEnd,
+            val coversCurrentCycle = cwp.tariffPeriods.isEmpty() ||
+                cwp.tariffPeriods.any { !it.validFrom.isAfter(cycleEnd) }
+            if (daysUntilCycleEnd in 0L..safeLeadDays && coversCurrentCycle) {
+                billingCandidates.add(
+                    BillingCycleCandidate(
+                        cwp = cwp,
+                        cycleEnd = cycleEnd,
+                        daysRemaining = daysUntilCycleEnd,
+                    ),
                 )
-                if (eventKey !in alreadyNotifiedKeys) {
-                    results.add(
-                        ContractDeadlineEvent(
-                            eventKey = eventKey,
-                            kind = ContractDeadlineKind.BILLING_CYCLE_END,
-                            contractId = contract.id,
-                            providerName = contract.providerName,
-                            tariffName = contract.tariffName,
-                            dueDate = cycleEnd,
-                            daysRemaining = daysUntilCycleEnd,
-                        ),
-                    )
-                }
+            }
+        }
+
+        // At most one BILLING_CYCLE_END event per (supplyPointId, cycleEnd): pick the canonical
+        // current contract (covering asOfDate first, then newest createdAtEpochMillis / id).
+        val canonicalBillingBySupplyPoint = billingCandidates
+            .groupBy { it.cwp.contract.supplyPointId to it.cycleEnd }
+            .values
+            .map { group ->
+                group.maxWith(
+                    compareBy<BillingCycleCandidate>(
+                        { cand -> cand.cwp.tariffPeriods.any { it.covers(asOfDate) } },
+                        { it.cwp.contract.createdAtEpochMillis },
+                        { it.cwp.contract.id },
+                    ),
+                )
+            }
+
+        for (candidate in canonicalBillingBySupplyPoint) {
+            val contract = candidate.cwp.contract
+            val eventKey = buildDeadlineKey(
+                kind = ContractDeadlineKind.BILLING_CYCLE_END,
+                contractId = contract.id,
+                dueDate = candidate.cycleEnd,
+            )
+            if (seenKeys.add(eventKey)) {
+                results.add(
+                    ContractDeadlineEvent(
+                        eventKey = eventKey,
+                        kind = ContractDeadlineKind.BILLING_CYCLE_END,
+                        contractId = contract.id,
+                        providerName = contract.providerName,
+                        tariffName = contract.tariffName,
+                        dueDate = candidate.cycleEnd,
+                        daysRemaining = candidate.daysRemaining,
+                    ),
+                )
             }
         }
 
@@ -281,6 +343,20 @@ object ReminderScheduleCalculator {
         contractId: Long,
         dueDate: LocalDate,
     ): String = "${kind.name}:$contractId:$dueDate"
+
+    /**
+     * Deterministic, collision-free notification ID per `(contractId, kind)` so distinct active
+     * contracts never overwrite each other and repeated dispatches for the same contract + kind
+     * update in place instead of stacking duplicate notifications.
+     */
+    fun notificationIdFor(
+        contractId: Long,
+        kind: ContractDeadlineKind,
+    ): Int {
+        val slot = ((contractId and 0x7FFF_FFFFL) % NOTIFICATION_ID_CONTRACT_SLOTS).toInt()
+        val stride = ContractDeadlineKind.entries.size.coerceAtLeast(2)
+        return NOTIFICATION_ID_CONTRACT_BASE + (slot * stride) + kind.ordinal
+    }
 
     /**
      * Prunes deduplication keys whose due date is older than [cutoffDate] so DataStore stays bounded.

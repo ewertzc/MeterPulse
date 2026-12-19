@@ -3,6 +3,7 @@ package com.meterpulse.app.domain.analytics
 import com.meterpulse.app.domain.math.CostCalculationStatus
 import com.meterpulse.app.domain.math.DateRange
 import com.meterpulse.app.domain.math.PrepaymentTrafficLight
+import com.meterpulse.app.domain.math.SavingsRateSource
 import com.meterpulse.app.domain.math.YearQuarter
 import com.meterpulse.app.domain.model.MeasurementUnit
 import com.meterpulse.app.domain.model.MeterType
@@ -129,8 +130,6 @@ data class PvBalanceSummary(
 
 sealed interface AnalyticsTimelineEvent {
     val date: LocalDate
-    val title: String
-    val detail: String
 
     data class ReadingNote(
         override val date: LocalDate,
@@ -139,36 +138,21 @@ sealed interface AnalyticsTimelineEvent {
         val readingValue: BigDecimal,
         val unit: MeasurementUnit,
         val note: String,
-    ) : AnalyticsTimelineEvent {
-        override val title: String = "Notiz · $meterName"
-        override val detail: String = note
-    }
+    ) : AnalyticsTimelineEvent
 
     data class MeterReplacementEvent(
         override val date: LocalDate,
-        val oldMeterName: String,
-        val newMeterName: String,
+        val oldMeterName: String?,
+        val newMeterName: String?,
         val note: String?,
-    ) : AnalyticsTimelineEvent {
-        override val title: String = "Zählerwechsel"
-        override val detail: String = buildString {
-            append("$oldMeterName → $newMeterName")
-            if (!note.isNullOrBlank()) {
-                append(" · ")
-                append(note)
-            }
-        }
-    }
+    ) : AnalyticsTimelineEvent
 
     data class TariffChangeEvent(
         override val date: LocalDate,
-        val supplyPointName: String,
+        val supplyPointName: String?,
         val providerName: String,
         val tariffName: String,
-    ) : AnalyticsTimelineEvent {
-        override val title: String = "Tarifstart · $providerName"
-        override val detail: String = "$supplyPointName ($tariffName)"
-    }
+    ) : AnalyticsTimelineEvent
 }
 
 enum class AnalyticsEmptyState {
@@ -203,7 +187,12 @@ data class AnalyticsSnapshot(
     val missingContractSupplyPointNames: List<String>,
     val emptyState: AnalyticsEmptyState?,
     val asOfDate: LocalDate,
+    val savingsRateSource: SavingsRateSource? = null,
+    val effectiveSavingsRateCtPerKwh: BigDecimal? = null,
 ) {
     val hasChartData: Boolean
         get() = emptyState == null && buckets.any { it.hasMeasuredData }
+
+    val isBalconySolarScope: Boolean
+        get() = selectedMeterType == MeterType.BALCONY_SOLAR
 }

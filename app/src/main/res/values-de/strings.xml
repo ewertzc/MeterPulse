@@ -231,6 +231,7 @@
     <string name="settings_dynamic_color_title">Dynamic Color (Material You)</string>
     <string name="settings_dynamic_color_subtitle">Semantische Medienfarben (Strom, PV, Gas, Wärme, Wasser) bleiben stets klar unterscheidbar.</string>
     <string name="settings_privacy_cd">Datenschutz-Status</string>
+    <string name="settings_app_version">MeterPulse v%1$s</string>
 
     <!-- Domain-Enums (DE) -->
     <string name="medium_electricity">Strom</string>
@@ -341,8 +342,8 @@
     <string name="plausibility_likely_rollover">Möglicher Zählerüberlauf erkannt (%1$s → %2$s, Delta %3$s).</string>
     <string name="plausibility_rollover_no_wrap">Überlauf ist markiert, aber der neue Stand ist nicht kleiner als der vorherige (%1$s).</string>
     <string name="plausibility_exceeds_next">Wert liegt über der nachfolgenden Ablesung vom %1$s (%2$s).</string>
-    <string name="plausibility_jump_with_baseline">Ungewöhnlich hoher Verbrauch: %1$s (bisheriger Schnitt: %2$s).</string>
-    <string name="plausibility_jump_no_baseline">Ungewöhnlich hoher Tagesverbrauch erkannt: %1$s.</string>
+    <string name="plausibility_jump_with_baseline">Ungewöhnlich hoher Verbrauch (%1$s, bisheriger Schnitt: %2$s) – z. B. E-Auto geladen? Bitte kurz prüfen.</string>
+    <string name="plausibility_jump_no_baseline">Ungewöhnlich hoher Tagesverbrauch (%1$s) – z. B. durch Großverbraucher oder Zahlendreher. Bitte kurz prüfen.</string>
     <string name="plausibility_zero_consumption">Kein Verbrauch seit %1$d Tagen (identischer Zählerstand).</string>
 
     <!-- Übersicht & Formulare (DE) -->
@@ -453,6 +454,11 @@
     <string name="contracts_empty_title">Zuerst einen Zähler anlegen</string>
     <string name="contracts_empty_body">Verträge und Tarifperioden werden jeweils einem Zählpunkt (Strom, PV, Gas, Wärme oder Wasser) zugeordnet.</string>
     <string name="contracts_empty_cta">Zur Übersicht</string>
+    <string name="contracts_past_header">Vergangene Verträge (%1$d)</string>
+    <string name="contracts_past_subtitle">Beendete oder inaktive Verträge aktiver Zähler</string>
+    <string name="contracts_past_expand_cd">Vergangene Verträge einblenden</string>
+    <string name="contracts_past_collapse_cd">Vergangene Verträge ausblenden</string>
+    <string name="contracts_ended_chip">Beendet</string>
     <string name="contracts_archived_header">Archivierte Zähler mit Verträgen (%1$d)</string>
     <string name="contracts_archived_subtitle">Historische Verträge früherer Zähler</string>
     <string name="contracts_archived_expand_cd">Archivierte Verträge einblenden</string>
@@ -519,6 +525,7 @@
     <string name="tariff_form_no_wastewater_title">Ohne Abwasser (z. B. Gartenwasser)</string>
     <string name="tariff_form_garden_default">Für Gartenwasser automatisch vorbelegt</string>
     <string name="tariff_form_wastewater">Abwasserpreis (€/m³)</string>
+    <string name="unit_eur_per_month">€/Mo</string>
     <string name="tariff_form_base_price">Grundpreis (€/Monat)</string>
     <string name="tariff_form_prepayment">Monatlicher Abschlag (€/Monat)</string>
     <string name="tariff_form_bonus">Jahresbonus / Neukundenbonus (optional)</string>
@@ -559,6 +566,12 @@
     <string name="analytics_missing_contracts_cd">Hinweis zu fehlenden Verträgen</string>
     <string name="analytics_missing_contracts_body">Enthalten: %1$d Zählpunkt(e). Ohne gültigen Tarif nicht eingerechnet: %2$s.</string>
     <string name="analytics_events_title">Ereignisse &amp; Notizen im Zeitraum</string>
+    <string name="analytics_event_note_title">Notiz · %1$s</string>
+    <string name="analytics_event_replacement_title">Zählerwechsel</string>
+    <string name="analytics_event_tariff_start_title">Tarifstart · %1$s</string>
+    <string name="analytics_event_old_meter_fallback">Alter Zähler</string>
+    <string name="analytics_event_new_meter_fallback">Neuer Zähler</string>
+    <string name="analytics_event_supply_point_fallback">Zählpunkt</string>
     <string name="analytics_empty_no_meters_title">Noch keine Zähler angelegt</string>
     <string name="analytics_empty_readings_title">Mindestens 2 Ablesungen nötig</string>
     <string name="analytics_empty_no_contracts_title">Kein Vertrag für Kostenanalyse</string>
@@ -614,7 +627,7 @@
     <string name="ha_url_label">Home-Assistant-URL</string>
     <string name="ha_url_placeholder">https://homeassistant.local:8123</string>
     <string name="ha_http_local_notice">Lokales HTTP erkannt: Die Verbindung im LAN ist unverschlüsselt. Bevorzuge nach Möglichkeit HTTPS.</string>
-    <string name="ha_http_raw_ip_notice">Lokale LAN-IP per HTTP: Androids strikte Netzwerksicherheit blockiert unverschlüsseltes HTTP zu rohen IP-Adressen. Nutze https:// oder einen lokalen Hostnamen wie http://homeassistant.local:8123.</string>
+    <string name="ha_http_raw_ip_notice">Lokale LAN-IP per HTTP: Androids strikte Netzwerksicherheit blockiert unverschlüsseltes HTTP zu rohen IP-Adressen. Nutze https:// oder einen lokalen Hostnamen wie http://homeassistant.local:8123 oder http://homeassistant.fritz.box:8123.</string>
     <string name="ha_token_label">Long-Lived Access Token</string>
     <string name="ha_token_replace_label">Long-Lived Access Token ersetzen</string>
     <string name="ha_token_placeholder">Token aus dem Home-Assistant-Profil einfügen</string>
@@ -678,7 +691,7 @@
     <string name="ha_err_http">Home Assistant meldete einen unerwarteten Fehler (%1$s).</string>
     <string name="ha_err_timeout">Zeitüberschreitung. Prüfe, ob Home Assistant im lokalen Netzwerk erreichbar ist.</string>
     <string name="ha_err_unreachable">Home Assistant ist im lokalen Netzwerk nicht erreichbar.</string>
-    <string name="ha_err_cleartext_blocked">Android blockiert unverschlüsseltes HTTP für diesen Host. Nutze https:// oder einen lokalen Hostnamen wie http://homeassistant.local:8123.</string>
+    <string name="ha_err_cleartext_blocked">Android blockiert unverschlüsseltes HTTP für diesen Host. Nutze https:// oder einen lokalen Hostnamen wie http://homeassistant.local:8123 oder http://homeassistant.fritz.box:8123.</string>
     <string name="ha_err_tls">TLS-/SSL-Zertifikatsprüfung fehlgeschlagen.</string>
     <string name="ha_err_too_large">Antwort von Home Assistant überschreitet das Sicherheitslimit.</string>
     <string name="ha_err_invalid_payload">Unerwartete JSON-Antwort von Home Assistant.</string>
@@ -799,12 +812,12 @@
     <string name="outlier_dialog_title_high">Ungewöhnlicher Verbrauch erkannt</string>
     <string name="outlier_dialog_title_extreme">Starker Verbrauchssprung erkannt</string>
     <string name="outlier_dialog_comparison_line">Aktuell %1$s vs. %2$s (+%3$d %%)</string>
-    <string name="outlier_dialog_neutral_question">Zahlendreher oder ungewöhnlicher / saisonaler Mehrverbrauch?</string>
+    <string name="outlier_dialog_neutral_question">Ungewöhnlich hoher Verbrauch (z. B. E-Auto geladen oder saisonaler Mehrverbrauch) oder ein Zahlendreher – bitte kurz prüfen.</string>
     <string name="outlier_dialog_correct">Korrigieren</string>
     <string name="outlier_dialog_save_anyway">Trotzdem speichern</string>
     <string name="outlier_badge_percent">+%1$d %%</string>
     <string name="outlier_badge_cd">Hinweis auf erhöhten Verbrauch</string>
-    <string name="outlier_badge_info_body">Das letzte Ablese-Intervall liegt deutlich über dem typischen Median-Verbrauch dieses Zählers. Prüfe kurz, ob ein saisonaler Mehrverbrauch oder ein Zahlendreher vorliegt.</string>
+    <string name="outlier_badge_info_body">Das letzte Ablese-Intervall liegt deutlich über dem typischen Median-Verbrauch dieses Zählers. Prüfe kurz, ob z. B. ein E-Auto geladen wurde, ein saisonaler Mehrverbrauch oder ein Zahlendreher vorliegt.</string>
 
     <string name="contracts_compare_tariff_action">Tarif vergleichen</string>
     <string name="simulator_screen_title">Tarif-Simulator</string>
@@ -817,6 +830,7 @@
     <string name="simulator_extra_year1_label">Mehrkosten im 1. Jahr (inkl. Bonus)</string>
     <string name="simulator_savings_annual_label">Mögliche Ersparnis pro Jahr</string>
     <string name="simulator_extra_annual_label">Mehrkosten pro Jahr</string>
+    <string name="simulator_no_difference_label">Gleiche Jahreskosten</string>
     <string name="simulator_per_year_short">Jahr</string>
     <string name="simulator_col_current">Aktueller Vertrag</string>
     <string name="simulator_col_alternative">Vergleichstarif</string>
@@ -928,4 +942,160 @@
     <string name="widget_more_meters">+%1$d weitere</string>
     <string name="widget_preview_balance_sample">+575,78 €</string>
     <string name="widget_preview_cost_sample">6.112 € / 6.688 €</string>
+
+    <!-- v1.2.0 Sprint 1: Abschlags-Empfehlung & Verbrauchs-Steckbrief (DE) -->
+    <string name="prepayment_rec_remaining">Empf. Abschlag: %1$s/Mon. (%2$s · %3$d Restmon.)</string>
+    <string name="prepayment_rec_remaining_one">Empf. Abschlag: %1$s/Mon. (%2$s · 1 Restmon.)</string>
+    <string name="prepayment_rec_next_cycle">Empf. Abschlag (nächster Zyklus): %1$s/Mon. (%2$s)</string>
+    <string name="prepayment_rec_initial_remaining">Empf. Abschlag: %1$s/Mon. (%2$d Restmon.)</string>
+    <string name="prepayment_rec_initial_remaining_one">Empf. Abschlag: %1$s/Mon. (1 Restmon.)</string>
+    <string name="prepayment_rec_initial_next_cycle">Empf. Abschlag (nächster Zyklus): %1$s/Mon.</string>
+    <string name="prepayment_rec_already_covered">Zyklus bereits gedeckt</string>
+    <string name="prepayment_rec_on_track">Aktueller Abschlag passt</string>
+
+    <string name="simulator_postal_code_label">PLZ (optional)</string>
+    <string name="simulator_postal_code_hint">Max. 5 Ziffern · nur lokal gespeichert</string>
+    <string name="simulator_copy_summary_action">Eckdaten kopieren</string>
+    <string name="simulator_copy_summary_label">Verbrauchs-Steckbrief</string>
+    <string name="simulator_copy_summary_snackbar">Verbrauchs-Steckbrief kopiert (ohne Vertrags-/Zählernummern)</string>
+
+    <!-- v1.2.0 Sprint 2: On-Device Vertrags- & Rechnungs-Scan (DE) -->
+    <string name="doc_scan_prefill_button">Aus Brief / PDF vorbefüllen</string>
+    <string name="doc_scan_scanning">Dokument wird lokal ausgewertet…</string>
+    <string name="doc_scan_source_title">Quelle wählen</string>
+    <string name="doc_scan_source_file">PDF oder Bild wählen</string>
+    <string name="doc_scan_source_file_subtitle">Erste 3 Seiten eines PDFs oder Galerie-Foto</string>
+    <string name="doc_scan_source_camera">Brief abfotografieren</string>
+    <string name="doc_scan_source_camera_subtitle">Wird nur lokal ausgewertet &amp; sofort gelöscht</string>
+    <string name="doc_scan_camera_unavailable">Kamera auf diesem Gerät nicht verfügbar.</string>
+    <string name="doc_scan_banner_detected_one">1 Wert erkannt – bitte vor dem Speichern prüfen</string>
+    <string name="doc_scan_banner_detected_many">%1$d Werte erkannt – bitte vor dem Speichern prüfen</string>
+    <string name="doc_scan_banner_annual_base_note">Grundpreis aus Jahresbetrag umgerechnet (÷ 12).</string>
+    <string name="doc_scan_banner_tariff_carried_over">Tarifpreise ebenfalls erkannt – werden im nächsten Schritt vorbefüllt.</string>
+    <string name="doc_scan_banner_no_match">Keine eindeutigen Tarifwerte erkannt – bitte manuell eingeben.</string>
+    <string name="doc_scan_err_password_protected">Passwortgeschütztes PDF kann nicht gelesen werden – bitte entsperrtes PDF wählen oder Brief abfotografieren.</string>
+    <string name="doc_scan_err_too_large">Datei ist zu groß (max. 20 MB).</string>
+    <string name="doc_scan_err_unreadable">Dokument konnte nicht gelesen werden – bitte anderes PDF oder schärferes Foto testen.</string>
+    <string name="doc_scan_field_contract_number">Vertragsnr.</string>
+    <string name="doc_scan_field_valid_from">Gültig ab</string>
+    <string name="doc_scan_field_valid_until">Gültig bis</string>
+    <string name="doc_scan_field_work_price">Arbeitspreis</string>
+    <string name="doc_scan_field_work_ht">HT-Preis</string>
+    <string name="doc_scan_field_work_nt">NT-Preis</string>
+    <string name="doc_scan_field_feed_in">Einspeisung</string>
+    <string name="doc_scan_field_water">Frischwasser</string>
+    <string name="doc_scan_field_wastewater">Abwasser</string>
+    <string name="doc_scan_field_gas_z">z-Zahl</string>
+    <string name="doc_scan_field_gas_hs">Brennwert</string>
+    <string name="doc_scan_field_base_price">Grundpreis</string>
+    <string name="doc_scan_field_prepayment">Abschlag</string>
+    <string name="doc_scan_field_prepayment_months">Abschläge/Jahr</string>
+
+    <!-- v1.2.0 Sprint 3: Widget Visual Upgrade (DE) -->
+    <string name="widget_ring_mix_label">Mix</string>
+    <string name="widget_ring_cd">Abschlags-Budget-Übersicht</string>
+    <string name="widget_sparkline_cd">Verbrauchstrend für %1$s</string>
+    <string name="widget_status_mix">Prognose</string>
+
+    <!-- v1.2.0 Sprint 4: Keller-Runde, Taschenlampe & App-Shortcuts (DE) -->
+    <string name="shortcut_scan_short">Scannen</string>
+    <string name="shortcut_scan_long">Zähler per Kamera scannen</string>
+    <string name="shortcut_round_short">Keller-Runde</string>
+    <string name="shortcut_round_long">Alle Zähler nacheinander ablesen</string>
+
+    <string name="torch_turn_on_cd">Taschenlampe einschalten</string>
+    <string name="torch_turn_off_cd">Taschenlampe ausschalten</string>
+
+    <string name="meter_round_entry_action">Keller-Runde</string>
+    <string name="meter_round_title">Keller-Runde</string>
+    <string name="meter_round_step_progress">Zähler %1$d von %2$d</string>
+    <string name="meter_round_back_cd">Keller-Runde schließen</string>
+    <string name="meter_round_already_read_today">Heute bereits abgelesen</string>
+    <string name="meter_round_save_next">Speichern &amp; Weiter</string>
+    <string name="meter_round_save_finish">Speichern &amp; Abschließen</string>
+    <string name="meter_round_skip">Überspringen</string>
+    <string name="meter_round_done_title">Keller-Runde abgeschlossen</string>
+    <string name="meter_round_done_summary">%1$d gespeichert, %2$d übersprungen</string>
+    <string name="meter_round_done_summary_all_saved">Alle %1$d Zähler gespeichert</string>
+    <string name="meter_round_done_action">Fertig</string>
+    <string name="meter_round_status_saved">Gespeichert</string>
+    <string name="meter_round_status_skipped">Übersprungen</string>
+    <string name="meter_round_empty_hint">Lege mindestens 2 aktive Zähler an, um eine Keller-Runde zu starten.</string>
+
+    <!-- v1.2.0: 7-Segment-OCR Frozen-Preview Inline-Korrektur (DE) -->
+    <string name="ocr_edit_value_cd">Erkannten Wert korrigieren</string>
+    <string name="ocr_edit_value_action">Korrigieren</string>
+    <string name="ocr_enter_value_action">Wert eingeben</string>
+    <string name="ocr_edit_value_placeholder">Zählerstand eingeben</string>
+    <string name="ocr_edit_cancel_cd">Bearbeitung beenden</string>
+
+    <!-- v1.2.0 Sprint 5: Druckbare QR-Aufkleber & QR-Direktsprung (DE) -->
+    <string name="qr_scan_action_cd">Zähler-QR-Aufkleber scannen</string>
+    <string name="qr_scanner_title">Zähler-QR scannen</string>
+    <string name="qr_scanner_close_cd">QR-Scanner schließen</string>
+    <string name="qr_scanner_hint">Kamera auf einen MeterPulse-QR-Aufkleber halten, um direkt zu diesem Zähler zu springen.</string>
+    <string name="qr_scanner_foreign_qr_hint">Kein MeterPulse-Zähler-QR-Code</string>
+    <string name="qr_scanner_permission_rationale">MeterPulse nutzt die Kamera 100 % lokal, um deine gedruckten Zähler-QR-Aufkleber zu scannen.</string>
+    <string name="qr_meter_not_found">Zähler nicht gefunden oder archiviert.</string>
+    <string name="qr_label_single_action_cd">QR-Aufkleber (PDF)</string>
+    <string name="qr_labels_settings_title">QR-Aufkleber drucken (PDF)</string>
+    <string name="qr_labels_settings_subtitle">A4-Sammelbogen aller aktiven Zähler (100 % offline, keine PII im QR)</string>
+    <string name="qr_labels_empty_snackbar">Lege zuerst mindestens einen aktiven Zähler an.</string>
+    <string name="qr_pdf_share_chooser_title">QR-Aufkleber teilen oder drucken (PDF)</string>
+    <string name="qr_pdf_sheet_title">MeterPulse — Zähler-QR-Aufkleber</string>
+    <string name="qr_pdf_sheet_subtitle">Erstellt am %1$s · In 100 %% Originalgröße drucken, ausschneiden &amp; neben den Zähler kleben</string>
+    <string name="qr_pdf_label_number">Nr.: %1$s</string>
+    <string name="qr_pdf_label_location">Standort: %1$s</string>
+    <string name="qr_pdf_label_scan_hint">Mit MeterPulse scannen</string>
+
+    <!-- v1.2.0: Balkonkraftwerk (BALCONY_SOLAR, DE) -->
+    <string name="meter_type_balcony_solar">Balkonkraftwerk</string>
+    <string name="register_role_solar_generation">Solarerzeugung</string>
+    <string name="register_role_short_solar">Solar</string>
+    <string name="meter_form_balcony_solar_help">Trage den Gesamtertrag bzw. die abgegebenen kWh aus deiner Wechselrichter- oder Speicher-App ein (z. B. Hoymiles, Anker, Zendure, Shelly).</string>
+    <string name="meter_form_balcony_solar_number_placeholder">z. B. BKW-01 oder Wechselrichter-Nr.</string>
+    <string name="balcony_solar_saved_badge_estimated">~%1$s gespart</string>
+    <string name="balcony_solar_saved_badge_custom">+%1$s gespart</string>
+    <string name="balcony_solar_meta_ytd_generation">%1$s dieses Jahr</string>
+    <string name="balcony_solar_meta_period_generation">%1$s erzeugt</string>
+    <string name="balcony_solar_meta_projected_year">≈ %1$s/Jahr</string>
+    <string name="balcony_solar_rate_auto_short">Geschätzt via Stromtarif (%1$s)</string>
+    <string name="balcony_solar_rate_custom_short">Eigener Spar-Satz (%1$s)</string>
+    <string name="balcony_solar_rate_none_short">Noch kein Tarif — Stromvertrag oder eigenen Spar-Satz für €-Ersparnis hinterlegen</string>
+    <string name="balcony_solar_detail_section_title">Solarertrag &amp; Ersparnis</string>
+    <string name="balcony_solar_detail_generation_ytd">Laufendes Jahr</string>
+    <string name="balcony_solar_detail_generation_total">Messzeitraum</string>
+    <string name="balcony_solar_detail_savings_label">Ersparnis</string>
+    <string name="balcony_solar_detail_no_readings">Erfasse mindestens zwei Stände, um Ertrag und Ersparnis zu berechnen.</string>
+    <string name="analytics_metric_generation">Erzeugung</string>
+    <string name="analytics_metric_savings">Ersparnis</string>
+    <string name="chart_header_generation">Erzeugung (%1$s)</string>
+    <string name="chart_header_savings">Ersparnis (€)</string>
+    <string name="chart_tooltip_savings">Ersparnis:</string>
+    <string name="analytics_solar_auto_rate_banner">Automatisch über deinen aktiven Stromtarif geschätzt (%1$s). Ein eigener Spar-Satz lässt sich jederzeit unter Verträge hinterlegen.</string>
+    <string name="analytics_solar_custom_rate_banner">Berechnet mit deinem eigenen Balkonkraftwerk-Sparsatz (%1$s).</string>
+    <string name="analytics_solar_empty_savings_title">Noch kein Spar-Satz verfügbar</string>
+    <string name="analytics_solar_empty_savings_body">Lege einen aktiven Stromvertrag für die automatische Berechnung an oder hinterlege unter Verträge einen eigenen Spar-Satz für %1$s.</string>
+    <string name="analytics_switch_to_generation">Erzeugung zeigen</string>
+    <string name="contracts_solar_auto_title">Automatischer Spar-Satz</string>
+    <string name="contracts_solar_auto_detected">Nutzt automatisch deinen aktiven Stromtarif (%1$s).</string>
+    <string name="contracts_solar_auto_none">Noch kein aktiver Stromtarif vorhanden — sobald du einen anlegst, wird die Ersparnis automatisch berechnet.</string>
+    <string name="contracts_solar_optional_tip">Optional — ohne eigenen Satz wird automatisch dein aktiver Strompreis genutzt. Tipp: Ohne Speicher ca. 70 % des Strompreises ansetzen.</string>
+    <string name="contracts_solar_set_custom_action">Eigenen Spar-Satz festlegen</string>
+    <string name="contracts_solar_custom_card_title">Eigener Spar-Satz</string>
+    <string name="contracts_solar_custom_card_subtitle">Überschreibt den automatischen Stromtarif-Fallback</string>
+    <string name="contracts_solar_tag_rate">Spar-Satz: %1$s</string>
+    <string name="contracts_solar_add_period">Satz-Zeitraum ergänzen</string>
+    <string name="tariff_form_solar_title_create">Eigener Spar-Satz</string>
+    <string name="tariff_form_solar_title_edit">Spar-Satz bearbeiten</string>
+    <string name="tariff_form_solar_rate_label">Effektiver Spar-Strompreis (ct/kWh)</string>
+    <string name="tariff_form_solar_save">Spar-Satz speichern</string>
+    <string name="pdf_metric_generation">Erzeugung</string>
+    <string name="pdf_solar_savings_label">Ersparnis</string>
+    <string name="pdf_solar_rate_label">Spar-Satz</string>
+    <string name="pdf_solar_basis_label">Berechnungsbasis</string>
+    <string name="pdf_solar_basis_auto">Auto (Stromtarif)</string>
+    <string name="pdf_solar_basis_custom">Eigener Satz</string>
+    <string name="pdf_solar_basis_none">Kein Tarif hinterlegt</string>
+    <string name="pdf_summary_balcony_solar_savings">Balkonkraftwerk-Ersparnis (nicht in Gesamtkosten enthalten): %1$s</string>
 </resources>

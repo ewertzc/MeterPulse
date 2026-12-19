@@ -20,6 +20,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.Info
 import androidx.compose.material3.Button
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
@@ -29,6 +30,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.SheetValue
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.rememberBottomSheetState
 import androidx.compose.runtime.Composable
@@ -144,6 +146,33 @@ fun MeterFormSheet(
                         medium = formState.meterType.primaryMedium,
                         labelOverride = stringResource(R.string.meter_form_registers_prefix, registerSummary),
                     )
+                    if (formState.meterType.isBalconySolar) {
+                        Surface(
+                            modifier = Modifier.fillMaxWidth(),
+                            shape = RoundedCornerShape(12.dp),
+                            color = MaterialTheme.colorScheme.surfaceContainer,
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+                                verticalAlignment = Alignment.Top,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.Info,
+                                    contentDescription = null,
+                                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    modifier = Modifier
+                                        .padding(top = 1.dp)
+                                        .size(16.dp),
+                                )
+                                Text(
+                                    text = stringResource(R.string.meter_form_balcony_solar_help),
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
+                            }
+                        }
+                    }
                 }
             }
 
@@ -164,7 +193,17 @@ fun MeterFormSheet(
                 value = formState.meterNumber,
                 onValueChange = onNumberChange,
                 label = { Text(stringResource(R.string.meter_form_number_label)) },
-                placeholder = { Text(stringResource(R.string.meter_form_number_placeholder)) },
+                placeholder = {
+                    Text(
+                        stringResource(
+                            if (formState.meterType.isBalconySolar) {
+                                R.string.meter_form_balcony_solar_number_placeholder
+                            } else {
+                                R.string.meter_form_number_placeholder
+                            },
+                        ),
+                    )
+                },
                 isError = formState.meterNumberError != null,
                 supportingText = formState.meterNumberError?.let { { Text(it) } },
                 singleLine = true,

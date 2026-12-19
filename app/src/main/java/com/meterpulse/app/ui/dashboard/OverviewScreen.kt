@@ -25,12 +25,14 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
 import androidx.compose.material.icons.rounded.Add
+import androidx.compose.material.icons.rounded.Checklist
 import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.ExpandLess
 import androidx.compose.material.icons.rounded.ExpandMore
 import androidx.compose.material.icons.rounded.Info
 import androidx.compose.material.icons.rounded.Lock
 import androidx.compose.material.icons.rounded.PhotoCamera
+import androidx.compose.material.icons.rounded.Savings
 import androidx.compose.material.icons.rounded.WarningAmber
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.FilledTonalButton
@@ -68,11 +70,14 @@ import com.meterpulse.app.domain.math.OutlierAssessment
 import com.meterpulse.app.domain.math.OutlierLevel
 import com.meterpulse.app.domain.math.PrepaymentGaugeCalculator
 import com.meterpulse.app.domain.math.PrepaymentTrafficLight
+import com.meterpulse.app.domain.math.SavingsRateSource
+import com.meterpulse.app.domain.model.MeasurementUnit
 import com.meterpulse.app.domain.model.UtilityMedium
 import com.meterpulse.app.domain.usecase.AggregatedPrepaymentSummary
 import com.meterpulse.app.domain.usecase.ArchivedMeterSummary
 import com.meterpulse.app.domain.usecase.ContractAmpelItem
 import com.meterpulse.app.domain.usecase.MeterCardSummary
+import com.meterpulse.app.domain.usecase.MeterRoundQueue
 import com.meterpulse.app.domain.usecase.RegisterSummary
 import com.meterpulse.app.ui.common.GermanNumberFormat
 import com.meterpulse.app.ui.common.activeLocale
@@ -84,6 +89,7 @@ import com.meterpulse.app.ui.components.MeterSparkline
 import com.meterpulse.app.ui.components.OutlierInfoDialog
 import com.meterpulse.app.ui.components.PrepaymentBudgetGauge
 import com.meterpulse.app.ui.components.PrepaymentProgressBar
+import com.meterpulse.app.ui.components.PrepaymentRecommendationLine
 import com.meterpulse.app.ui.components.ampelVisualSpec
 import com.meterpulse.app.ui.theme.MeterPulseThemeTokens
 import com.meterpulse.app.ui.theme.withTabularNumerals
@@ -105,6 +111,7 @@ fun OverviewScreen(
     onDismissDeleteArchivedMeter: () -> Unit,
     onConfirmDeleteArchivedMeter: () -> Unit,
     onNavigateToContracts: () -> Unit,
+    onStartMeterRound: () -> Unit = {},
 ) {
     val snapshot = uiState.snapshot
     var inspectingOutlier by remember { mutableStateOf<Pair<String, OutlierAssessment>?>(null) }
@@ -123,7 +130,7 @@ fun OverviewScreen(
         item(key = "ampel_summary") {
             AmpelSummaryCard(
                 summary = snapshot.ampelSummary,
-                hasMeters = snapshot.activeMeters.isNotEmpty(),
+                hasMeters = snapshot.activeMeters.any { !it.meterWithRegisters.meter.meterType.isBalconySolar },
                 expanded = uiState.ampelExpanded,
                 onToggleExpanded = onToggleAmpelExpanded,
                 onOpenCostAnalytics = onOpenCostAnalytics,
@@ -141,12 +148,36 @@ fun OverviewScreen(
             }
         } else {
             item(key = "meters_header") {
-                Text(
-                    text = stringResource(R.string.overview_active_meters_header, snapshot.activeMeters.size),
-                    style = MaterialTheme.typography.titleMedium,
-                    color = MaterialTheme.colorScheme.onBackground,
-                    modifier = Modifier.padding(top = 4.dp, bottom = 2.dp),
-                )
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(top = 4.dp, bottom = 2.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                ) {
+                    Text(
+                        text = stringResource(R.string.overview_active_meters_header, snapshot.activeMeters.size),
+                        style = MaterialTheme.typography.titleMedium,
+                        color = MaterialTheme.colorScheme.onBackground,
+                        modifier = Modifier.weight(1f),
+                    )
+                    if (snapshot.activeMeters.size >= MeterRoundQueue.MIN_METERS_FOR_ROUND) {
+                        TextButton(
+                            onClick = onStartMeterRound,
+                            modifier = Modifier.defaultMinSize(minHeight = 48.dp),
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.Checklist,
+                                contentDescription = null,
+                                modifier = Modifier.size(18.dp),
+                            )
+                            Text(
+                                text = stringResource(R.string.meter_round_entry_action),
+                                modifier = Modifier.padding(start = 6.dp),
+                            )
+                        }
+                    }
+                }
             }
 
             items(
@@ -793,6 +824,13 @@ private fun ContractAmpelRow(item: ContractAmpelItem) {
                 )
             }
         }
+
+        // Keep Overview calm: only surface the recommendation row when concrete action is needed
+        item.projection.prepaymentRecommendation
+            ?.takeIf { it.requiresAttention }
+            ?.let { recommendation ->
+                PrepaymentRecommendationLine(recommendation = recommendation)
+            }
     }
 }
 
@@ -831,7 +869,16 @@ private fun MeterDashboardCard(
                         medium = meter.meterType.primaryMedium,
                         labelOverride = stringResource(meter.meterType.labelRes()),
                     )
-                    if (projection != null) {
+                    if (meter.meterType.isBalconySolar) {
+                        val solarSummary = summary.balconySolarSummary
+                        val savedEur = solarSummary?.periodSavingsEur
+                        if (savedEur != null) {
+                            SolarSavingsPill(
+                                savingsEur = savedEur,
+                                isEstimated = solarSummary.isEstimatedViaElectricityTariff,
+                            )
+                        }
+                    } else if (projection != null) {
                         val balanceEur = projection.projectedBalanceEur
                         when {
                             hasPrepaymentConfigured && balanceEur != null -> {
@@ -934,16 +981,69 @@ private fun MeterDashboardCard(
         }
 
         // Calm consolidated metadata line below sparkline
-        val observedCost = summary.observedPeriodCost?.netCostEur
-        val metaParts = buildList {
-            summary.latestReadingDate?.let { date ->
-                add(stringResource(R.string.overview_meta_as_of, GermanNumberFormat.formatDate(date)))
+        val metaParts = if (meter.meterType.isBalconySolar) {
+            val solar = summary.balconySolarSummary
+            buildList {
+                summary.latestReadingDate?.let { date ->
+                    add(stringResource(R.string.overview_meta_as_of, GermanNumberFormat.formatDate(date)))
+                }
+                if (solar != null && solar.coveredDays > 0L) {
+                    val genText = GermanNumberFormat.formatReading(
+                        value = solar.periodGenerationKwh,
+                        unit = MeasurementUnit.KWH,
+                        maxFractionDigits = 1,
+                    )
+                    add(
+                        stringResource(
+                            if (solar.isCurrentCalendarYear) {
+                                R.string.balcony_solar_meta_ytd_generation
+                            } else {
+                                R.string.balcony_solar_meta_period_generation
+                            },
+                            genText,
+                        ),
+                    )
+                    solar.projectedAnnualGenerationKwh?.let { projectedKwh ->
+                        add(
+                            stringResource(
+                                R.string.balcony_solar_meta_projected_year,
+                                GermanNumberFormat.formatReading(projectedKwh, MeasurementUnit.KWH, maxFractionDigits = 0),
+                            ),
+                        )
+                    }
+                    when (solar.rateSource) {
+                        SavingsRateSource.AUTO_ELECTRICITY_RATE -> solar.effectiveRateCtPerKwh?.let { rate ->
+                            add(
+                                stringResource(
+                                    R.string.balcony_solar_rate_auto_short,
+                                    GermanNumberFormat.formatCtPerKwh(rate),
+                                ),
+                            )
+                        }
+                        SavingsRateSource.CUSTOM_RATE -> solar.effectiveRateCtPerKwh?.let { rate ->
+                            add(
+                                stringResource(
+                                    R.string.balcony_solar_rate_custom_short,
+                                    GermanNumberFormat.formatCtPerKwh(rate),
+                                ),
+                            )
+                        }
+                        SavingsRateSource.NONE -> Unit
+                    }
+                }
             }
-            observedCost?.let { cost ->
-                add(stringResource(R.string.overview_meta_cycle, GermanNumberFormat.formatCurrency(cost)))
-            }
-            summary.activeContractName?.let { contract ->
-                add(contract)
+        } else {
+            val observedCost = summary.observedPeriodCost?.netCostEur
+            buildList {
+                summary.latestReadingDate?.let { date ->
+                    add(stringResource(R.string.overview_meta_as_of, GermanNumberFormat.formatDate(date)))
+                }
+                observedCost?.let { cost ->
+                    add(stringResource(R.string.overview_meta_cycle, GermanNumberFormat.formatCurrency(cost)))
+                }
+                summary.activeContractName?.let { contract ->
+                    add(contract)
+                }
             }
         }
         if (metaParts.isNotEmpty()) {
@@ -951,11 +1051,49 @@ private fun MeterDashboardCard(
                 text = metaParts.joinToString(" · "),
                 style = MaterialTheme.typography.bodySmall.withTabularNumerals(),
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
-                maxLines = 1,
+                maxLines = if (meter.meterType.isBalconySolar) 2 else 1,
                 overflow = TextOverflow.Ellipsis,
                 modifier = Modifier
                     .fillMaxWidth()
                     .padding(top = 2.dp),
+            )
+        }
+    }
+}
+
+@Composable
+private fun SolarSavingsPill(
+    savingsEur: BigDecimal,
+    isEstimated: Boolean,
+) {
+    val pair = MeterPulseThemeTokens.semanticColors.pvFeedIn
+    val formatted = GermanNumberFormat.formatCurrency(savingsEur)
+    val label = stringResource(
+        if (isEstimated) R.string.balcony_solar_saved_badge_estimated else R.string.balcony_solar_saved_badge_custom,
+        formatted,
+    )
+    Surface(
+        shape = RoundedCornerShape(999.dp),
+        color = pair.container,
+    ) {
+        Row(
+            modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(5.dp),
+        ) {
+            Icon(
+                imageVector = Icons.Rounded.Savings,
+                contentDescription = label,
+                tint = pair.accent,
+                modifier = Modifier.size(15.dp),
+            )
+            Text(
+                text = label,
+                style = MaterialTheme.typography.labelMedium.withTabularNumerals(),
+                color = pair.accent,
+                maxLines = 1,
+                softWrap = false,
+                overflow = TextOverflow.Ellipsis,
             )
         }
     }

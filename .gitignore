@@ -28,7 +28,9 @@ keystore.properties
 .DS_Store
 Thumbs.db
 
-# Local QA Screenshots & Temp Artifacts
+# Local QA Screenshots, Marketing Media & Temp Artifacts
+.local/
+qa_*/
 qa_*.png
 qa_*.json
 *.tmp

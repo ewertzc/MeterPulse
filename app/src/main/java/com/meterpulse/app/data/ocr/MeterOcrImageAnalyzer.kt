@@ -42,6 +42,8 @@ data class OcrFramePacket(
     val debugPreviewBitmap: Bitmap?,
     val isManualTrigger: Boolean,
     val isFromGallery: Boolean = false,
+    val secondaryRawText: String? = null,
+    val secondaryElements: List<OcrTextElement> = emptyList(),
 )
 
 /**
@@ -89,6 +91,8 @@ class MeterOcrImageAnalyzer(
         val roiAspectRatio: Float,
         val isDecisive: Boolean,
         val debugPreviewBitmap: Bitmap?,
+        val secondaryRawText: String? = null,
+        val secondaryElements: List<OcrTextElement> = emptyList(),
     )
 
     fun setPaused(paused: Boolean) {
@@ -241,6 +245,8 @@ class MeterOcrImageAnalyzer(
                 debugPreviewBitmap = finalOutcome.debugPreviewBitmap,
                 isManualTrigger = true,
                 isFromGallery = true,
+                secondaryRawText = finalOutcome.secondaryRawText,
+                secondaryElements = finalOutcome.secondaryElements,
             )
             handedOff = true
             onFrameAnalyzed(packet)
@@ -350,6 +356,8 @@ class MeterOcrImageAnalyzer(
                     debugPreviewBitmap = outcome.debugPreviewBitmap,
                     isManualTrigger = isManual,
                     isFromGallery = false,
+                    secondaryRawText = outcome.secondaryRawText,
+                    secondaryElements = outcome.secondaryElements,
                 )
                 handedOffPacket = true
                 onFrameAnalyzed(packet)
@@ -400,9 +408,29 @@ class MeterOcrImageAnalyzer(
             var winningRawText = pass1RawText
             var winningElements = pass1Elements
             var winningEval = pass1Eval
+            var secondaryRawText: String? = null
+            var secondaryElements: List<OcrTextElement> = emptyList()
+            var secondaryEval: OcrPassAssessment? = null
             var previewProcessed: ProcessedLcdBitmap? = null
             var previewDigitBoxes: List<IntCropRect> = emptyList()
             var decisive = pass1Eval.isPlausibleMainCandidate
+
+            fun recordRunnerUp(
+                rawText: String,
+                elements: List<OcrTextElement>,
+                eval: OcrPassAssessment,
+            ) {
+                if (!eval.hasCandidate) return
+                val winSig = OcrPassArbiter.stripLeadingZeros(winningEval.topRawDigits)
+                val altSig = OcrPassArbiter.stripLeadingZeros(eval.topRawDigits)
+                if (altSig.isEmpty() || altSig == winSig) return
+                val currentSecondary = secondaryEval
+                if (currentSecondary == null || eval.isBetterThan(currentSecondary)) {
+                    secondaryRawText = rawText
+                    secondaryElements = elements
+                    secondaryEval = eval
+                }
+            }
 
             val needPass2 = OcrPassArbiter.shouldCrossCheckPass1WithSevenSegment(pass1Eval)
             if (!needPass2) {
@@ -420,78 +448,88 @@ class MeterOcrImageAnalyzer(
                 var bestSevenSegElements: List<OcrTextElement> = emptyList()
                 var bestSevenSegEval = OcrPassAssessment(hasCandidate = false, isPlausibleMainCandidate = false)
 
-                val mildDecode = SevenSegmentDecoder.decode(
-                    binaryPixels = lcdMild.binaryPixels,
-                    width = lcdMild.contentWidth,
-                    height = lcdMild.contentHeight,
-                    minDigits = MIN_SEVEN_SEGMENT_DIGITS,
-                )
-                if (mildDecode != null) {
-                    val mildElements = listOf(OcrTextElement(mildDecode.text, mildDecode.overallBounds))
-                    val mildEval = evaluatePass(mildDecode.text, mildElements, roiAspectRatio)
-                    bestSevenSegDecode = mildDecode
-                    bestSevenSegProcessed = lcdMild
-                    bestSevenSegElements = mildElements
-                    bestSevenSegEval = mildEval
-                }
-
-                // Immediately attempt STRONG profile in the same frame if MILD did not lock cleanly.
-                val mildSufficient = bestSevenSegDecode != null &&
-                    (bestSevenSegEval.isPlausibleMainCandidate ||
-                        (bestSevenSegEval.hasCandidate &&
-                            bestSevenSegDecode.digits.size >= 4 &&
-                            bestSevenSegDecode.averageConfidence >= STRONG_SEVEN_SEG_CONFIDENCE))
-
-                if (!mildSufficient) {
-                    lcdStrong = LcdOcrPreprocessor.preprocess(roiBitmap, LcdPreprocessProfile.STRONG)
-                    val strongDecode = SevenSegmentDecoder.decode(
-                        binaryPixels = lcdStrong.binaryPixels,
-                        width = lcdStrong.contentWidth,
-                        height = lcdStrong.contentHeight,
+                fun trySevenSegMask(
+                    processed: ProcessedLcdBitmap,
+                    binaryMask: IntArray,
+                ) {
+                    val decoded = SevenSegmentDecoder.decode(
+                        binaryPixels = binaryMask,
+                        width = processed.contentWidth,
+                        height = processed.contentHeight,
                         minDigits = MIN_SEVEN_SEGMENT_DIGITS,
-                    )
-                    if (strongDecode != null) {
-                        val strongElements = listOf(OcrTextElement(strongDecode.text, strongDecode.overallBounds))
-                        val strongEval = evaluatePass(strongDecode.text, strongElements, roiAspectRatio)
-                        val preferStrong = bestSevenSegDecode == null ||
-                            strongEval.isBetterThan(bestSevenSegEval) ||
-                            (strongEval == bestSevenSegEval &&
-                                strongDecode.averageConfidence > bestSevenSegDecode.averageConfidence)
-                        if (preferStrong) {
-                            bestSevenSegDecode = strongDecode
-                            bestSevenSegProcessed = lcdStrong
-                            bestSevenSegElements = strongElements
-                            bestSevenSegEval = strongEval
-                        }
+                    ) ?: return
+                    val elems = listOf(OcrTextElement(decoded.text, decoded.overallBounds))
+                    val eval = evaluatePass(decoded.text, elems, roiAspectRatio)
+                    val prefer = bestSevenSegDecode == null ||
+                        eval.isBetterThan(bestSevenSegEval) ||
+                        (eval == bestSevenSegEval &&
+                            (decoded.digits.size > bestSevenSegDecode!!.digits.size ||
+                                (decoded.digits.size == bestSevenSegDecode!!.digits.size &&
+                                    decoded.averageConfidence > bestSevenSegDecode!!.averageConfidence)))
+                    if (prefer) {
+                        bestSevenSegDecode = decoded
+                        bestSevenSegProcessed = processed
+                        bestSevenSegElements = elems
+                        bestSevenSegEval = eval
                     }
                 }
 
-                if (bestSevenSegDecode != null &&
-                    bestSevenSegProcessed != null &&
+                // Prefer low-horizontal-dilation segmentation mask first so rightmost digit ('6')
+                // stays separated from trailing 'kWh', then cross-check standard MILD mask if not plausible.
+                trySevenSegMask(lcdMild, lcdMild.segmentationBinaryPixels)
+                if (!bestSevenSegEval.isPlausibleMainCandidate) {
+                    trySevenSegMask(lcdMild, lcdMild.binaryPixels)
+                }
+
+                // Only stop before STRONG if MILD already produced a genuinely plausible main reading.
+                if (!bestSevenSegEval.isPlausibleMainCandidate) {
+                    lcdStrong = LcdOcrPreprocessor.preprocess(roiBitmap, LcdPreprocessProfile.STRONG)
+                    trySevenSegMask(lcdStrong, lcdStrong.segmentationBinaryPixels)
+                    if (!bestSevenSegEval.isPlausibleMainCandidate) {
+                        trySevenSegMask(lcdStrong, lcdStrong.binaryPixels)
+                    }
+                }
+
+                val finalSevenSegDecode = bestSevenSegDecode
+                val finalSevenSegProcessed = bestSevenSegProcessed
+                if (finalSevenSegDecode != null &&
+                    finalSevenSegProcessed != null &&
                     OcrPassArbiter.shouldSevenSegmentOverridePass1(
                         pass1Eval = pass1Eval,
-                        sevenSegDecode = bestSevenSegDecode,
+                        sevenSegDecode = finalSevenSegDecode,
                         sevenSegEval = bestSevenSegEval,
                     )
                 ) {
+                    val prevRaw = winningRawText
+                    val prevElements = winningElements
+                    val prevEval = winningEval
                     winningPass = OcrPassKind.SEVEN_SEGMENT
-                    winningRawText = bestSevenSegDecode.text
+                    winningRawText = finalSevenSegDecode.text
                     winningElements = bestSevenSegElements
                     winningEval = bestSevenSegEval
-                    previewProcessed = bestSevenSegProcessed
-                    previewDigitBoxes = bestSevenSegDecode.digits.map { it.pixelBounds }
+                    previewProcessed = finalSevenSegProcessed
+                    previewDigitBoxes = finalSevenSegDecode.digits.map { it.pixelBounds }
+                    recordRunnerUp(prevRaw, prevElements, prevEval)
+                } else if (finalSevenSegDecode != null) {
+                    recordRunnerUp(finalSevenSegDecode.text, bestSevenSegElements, bestSevenSegEval)
                 }
 
+                // Never treat an unplausible ("Check value") 7-segment decode (e.g. truncated 757
+                // or misread 70757) as decisive — Pass 3 (LCD ML Kit) must still run to cross-check.
                 val sevenSegDecisive = winningPass == OcrPassKind.SEVEN_SEGMENT &&
-                    bestSevenSegDecode != null &&
-                    (winningEval.isPlausibleMainCandidate ||
-                        (bestSevenSegDecode.digits.size >= 4 &&
-                            bestSevenSegDecode.averageConfidence >= STRONG_SEVEN_SEG_CONFIDENCE))
+                    winningEval.isPlausibleMainCandidate
+
+                val runPass3 = OcrPassArbiter.shouldRunPreprocessedLcdMlKit(
+                    pass1Eval = pass1Eval,
+                    winningPass = winningPass,
+                    winningEval = winningEval,
+                    isExhaustive = isExhaustive,
+                ) && !sevenSegDecisive
 
                 decisive = pass1Eval.isPlausibleMainCandidate || sevenSegDecisive
 
-                if (!decisive) {
-                    // --- Pass 3 (Fallback): Cleaned LCD B&W → ML Kit (for dot-matrix LCDs) ---
+                if (runPass3) {
+                    // --- Pass 3: Cleaned & morphologically closed LCD B&W → ML Kit ---
                     val activeProfile = nextMlKitLcdProfile.get()
                     val primaryProcessed = when (activeProfile) {
                         LcdPreprocessProfile.MILD -> lcdMild
@@ -514,22 +552,30 @@ class MeterOcrImageAnalyzer(
                     )
                     val pass3Eval = evaluatePass(pass3RawText, pass3Elements, roiAspectRatio)
 
-                    if (pass3Eval.isBetterThan(winningEval) ||
+                    if (OcrPassArbiter.shouldPreprocessedLcdOverride(winningEval, pass3Eval) ||
                         (!winningEval.hasCandidate && !pass3Eval.hasCandidate)
                     ) {
+                        val prevRaw = winningRawText
+                        val prevElements = winningElements
+                        val prevEval = winningEval
                         winningPass = activeProfile.passKind
                         winningRawText = pass3RawText
                         winningElements = pass3Elements
                         winningEval = pass3Eval
                         previewProcessed = primaryProcessed
                         previewDigitBoxes = emptyList()
+                        recordRunnerUp(prevRaw, prevElements, prevEval)
+                    } else {
+                        recordRunnerUp(pass3RawText, pass3Elements, pass3Eval)
                     }
 
                     if (pass3Eval.hasCandidate && winningPass == activeProfile.passKind) {
                         nextMlKitLcdProfile.set(activeProfile)
                     } else {
                         val alternateProfile = activeProfile.alternate()
-                        if (isExhaustive && !winningEval.isPlausibleMainCandidate) {
+                        val shouldTryAlternate = isExhaustive &&
+                            (!winningEval.isPlausibleMainCandidate || winningPass == OcrPassKind.RAW)
+                        if (shouldTryAlternate) {
                             val altProcessed = when (alternateProfile) {
                                 LcdPreprocessProfile.MILD -> lcdMild
                                 LcdPreprocessProfile.STRONG -> lcdStrong ?: LcdOcrPreprocessor.preprocess(
@@ -550,18 +596,24 @@ class MeterOcrImageAnalyzer(
                             )
                             val pass3bEval = evaluatePass(pass3bRawText, pass3bElements, roiAspectRatio)
 
-                            if (pass3bEval.isBetterThan(winningEval) ||
+                            if (OcrPassArbiter.shouldPreprocessedLcdOverride(winningEval, pass3bEval) ||
                                 (!winningEval.hasCandidate && pass3bRawText.isNotBlank())
                             ) {
+                                val prevRaw = winningRawText
+                                val prevElements = winningElements
+                                val prevEval = winningEval
                                 winningPass = alternateProfile.passKind
                                 winningRawText = pass3bRawText
                                 winningElements = pass3bElements
                                 winningEval = pass3bEval
                                 previewProcessed = altProcessed
                                 previewDigitBoxes = emptyList()
+                                recordRunnerUp(prevRaw, prevElements, prevEval)
                                 if (pass3bEval.hasCandidate) {
                                     nextMlKitLcdProfile.set(alternateProfile)
                                 }
+                            } else {
+                                recordRunnerUp(pass3bRawText, pass3bElements, pass3bEval)
                             }
                         } else if (!isExhaustive) {
                             nextMlKitLcdProfile.set(alternateProfile)
@@ -587,6 +639,8 @@ class MeterOcrImageAnalyzer(
                 roiAspectRatio = roiAspectRatio,
                 isDecisive = decisive,
                 debugPreviewBitmap = debugPreviewBitmap,
+                secondaryRawText = secondaryRawText,
+                secondaryElements = secondaryElements,
             )
         } finally {
             recycleSafely(lcdMild?.bitmap)
@@ -726,7 +780,6 @@ class MeterOcrImageAnalyzer(
         private const val MIN_ANALYSIS_INTERVAL_MS: Long = 260L
         private const val MLKIT_TIMEOUT_MS: Long = 2_500L
         private const val MIN_SEVEN_SEGMENT_DIGITS: Int = 3
-        private const val STRONG_SEVEN_SEG_CONFIDENCE: Float = 0.80f
 
         /**
          * Wider horizontal center crop tried on gallery imports after the tight meter strip,

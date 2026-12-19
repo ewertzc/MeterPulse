@@ -6,11 +6,19 @@ import androidx.lifecycle.viewModelScope
 import androidx.navigation.toRoute
 import com.meterpulse.app.domain.math.AlternativeTariffInput
 import com.meterpulse.app.domain.math.AnnualConsumptionBaseline
+import com.meterpulse.app.domain.math.BillingCycleResolver
 import com.meterpulse.app.domain.math.ConsumptionInterpolator
 import com.meterpulse.app.domain.math.ConsumptionTimeline
+import com.meterpulse.app.domain.math.ContractDateKind
+import com.meterpulse.app.domain.math.GasConversionCalculator
 import com.meterpulse.app.domain.math.RegisterReadingSegment
 import com.meterpulse.app.domain.math.TariffSimulationResult
 import com.meterpulse.app.domain.math.TariffSwitchSimulator
+import com.meterpulse.app.domain.math.UsageConsumptionBasis
+import com.meterpulse.app.domain.math.UsageProfileSummaryFormatter
+import com.meterpulse.app.domain.math.UsageProfileSummaryInput
+import com.meterpulse.app.domain.math.UsageSummaryLanguage
+import com.meterpulse.app.domain.math.roundReading
 import com.meterpulse.app.domain.model.Contract
 import com.meterpulse.app.domain.model.MeterType
 import com.meterpulse.app.domain.model.MeterWithRegisters
@@ -20,11 +28,13 @@ import com.meterpulse.app.domain.model.TariffPeriod
 import com.meterpulse.app.domain.repository.ContractRepository
 import com.meterpulse.app.domain.repository.MeterRepository
 import com.meterpulse.app.domain.repository.ReadingRepository
+import com.meterpulse.app.domain.repository.SimulatorPreferencesRepository
 import com.meterpulse.app.domain.time.TimeProvider
 import com.meterpulse.app.ui.common.GermanNumberFormat
 import com.meterpulse.app.ui.navigation.MeterPulseDestination
 import dagger.hilt.android.lifecycle.HiltViewModel
 import java.math.BigDecimal
+import java.math.RoundingMode
 import javax.inject.Inject
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
@@ -32,6 +42,7 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.launch
 
 data class SimulatorDraftState(
     val initialized: Boolean = false,
@@ -56,6 +67,7 @@ data class TariffSimulatorUiState(
     val activePeriod: TariffPeriod? = null,
     val baseline: AnnualConsumptionBaseline? = null,
     val draft: SimulatorDraftState = SimulatorDraftState(),
+    val postalCode: String = "",
     val result: TariffSimulationResult? = null,
 )
 
@@ -65,26 +77,38 @@ class TariffSimulatorViewModel @Inject constructor(
     meterRepository: MeterRepository,
     readingRepository: ReadingRepository,
     contractRepository: ContractRepository,
+    private val simulatorPreferencesRepository: SimulatorPreferencesRepository,
     private val timeProvider: TimeProvider,
 ) : ViewModel() {
 
-    private val contractId: Long = savedStateHandle.toRoute<MeterPulseDestination.TariffSimulator>().contractId
+    private val contractId: Long = savedStateHandle.get<Long>("contractId")
+        ?: savedStateHandle.toRoute<MeterPulseDestination.TariffSimulator>().contractId
     private val draftState = MutableStateFlow(SimulatorDraftState())
+    private val localPostalCodeOverride = MutableStateFlow<String?>(null)
     private var latestBaseline: AnnualConsumptionBaseline? = null
+
+    private val effectivePostalCodeFlow = combine(
+        simulatorPreferencesRepository.observePostalCode(),
+        localPostalCodeOverride,
+    ) { stored, localOverride ->
+        localOverride ?: stored
+    }
 
     val uiState: StateFlow<TariffSimulatorUiState> = combine(
         meterRepository.observeAllMetersWithRegisters(),
         readingRepository.observeAllReadings(),
         contractRepository.observeAllContractsWithPeriods(),
         draftState,
-    ) { allMeters, allReadings, allContracts, draft ->
+        effectivePostalCodeFlow,
+    ) { allMeters, allReadings, allContracts, draft, postalCode ->
         val cwp = allContracts.firstOrNull { it.contract.id == contractId }
         if (cwp == null) {
-            return@combine TariffSimulatorUiState(isLoading = false)
+            return@combine TariffSimulatorUiState(isLoading = false, postalCode = postalCode)
         }
         val supplyMeters = allMeters.filter { it.meter.supplyPointId == cwp.contract.supplyPointId }
         val primaryMeter = supplyMeters.firstOrNull { it.meter.isActive } ?: supplyMeters.firstOrNull()
-        val meterType = primaryMeter?.meter?.meterType ?: return@combine TariffSimulatorUiState(isLoading = false)
+        val meterType = primaryMeter?.meter?.meterType
+            ?: return@combine TariffSimulatorUiState(isLoading = false, postalCode = postalCode)
 
         val today = timeProvider.today()
         val activePeriod = cwp.tariffPeriods
@@ -128,6 +152,7 @@ class TariffSimulatorViewModel @Inject constructor(
             activePeriod = activePeriod,
             baseline = baseline,
             draft = effectiveDraft,
+            postalCode = postalCode,
             result = simulationResult,
         )
     }.stateIn(
@@ -152,7 +177,7 @@ class TariffSimulatorViewModel @Inject constructor(
         val baseline = latestBaseline ?: return
         draftState.update { current ->
             val resetMap = baseline.annualConsumptionByRole.mapValues { (_, amount) ->
-                formatPlainInput(amount)
+                formatConsumptionInput(amount)
             }
             current.copy(
                 consumptionTexts = resetMap,
@@ -197,12 +222,95 @@ class TariffSimulatorViewModel @Inject constructor(
         draftState.update { it.copy(switchingBonusText = value) }
     }
 
+    fun updatePostalCode(rawValue: String) {
+        val sanitized = UsageProfileSummaryFormatter.sanitizePostalCode(rawValue)
+        localPostalCodeOverride.value = sanitized
+        viewModelScope.launch {
+            simulatorPreferencesRepository.setPostalCode(sanitized)
+        }
+    }
+
+    fun buildUsageSummaryText(language: UsageSummaryLanguage): String? {
+        val state = uiState.value
+        val contract = state.contract ?: return null
+        val meterType = state.meterType ?: return null
+        val activePeriod = state.activePeriod ?: return null
+        val baseline = state.baseline ?: return null
+
+        val consumptionByRole = meterType.defaultRegisterRoles.associateWith { role ->
+            val raw = state.draft.consumptionTexts[role].orEmpty()
+            val parsed = if (raw.isNotBlank()) {
+                GermanNumberFormat.parseDecimal(raw)?.takeIf { it >= BigDecimal.ZERO }
+            } else {
+                null
+            }
+            parsed ?: baseline.annualConsumptionByRole[role] ?: BigDecimal.ZERO
+        }
+
+        val basis = when {
+            !baseline.hasHistoricalData || state.draft.isConsumptionOverridden -> UsageConsumptionBasis.Manual
+            baseline.isExtrapolated -> UsageConsumptionBasis.Extrapolated(baseline.coveredDays)
+            else -> UsageConsumptionBasis.Real12Months
+        }
+
+        val gasThermalKwh = if (meterType == MeterType.GAS) {
+            val volume = consumptionByRole[RegisterRole.GAS_VOLUME] ?: BigDecimal.ZERO
+            val z = activePeriod.gasZFactor
+            val hs = activePeriod.gasCalorificValueHs
+            if (z != null && hs != null && z > BigDecimal.ZERO && hs > BigDecimal.ZERO && volume > BigDecimal.ZERO) {
+                GasConversionCalculator.convertM3ToKwhExact(
+                    volumeM3 = volume,
+                    zFactor = z,
+                    calorificValueHs = hs,
+                ).roundReading()
+            } else {
+                null
+            }
+        } else {
+            null
+        }
+
+        val endDate = activePeriod.validUntil ?: BillingCycleResolver.resolveBillingCycle(
+            anchorMonth = contract.billingCycleStartMonth,
+            anchorDay = contract.billingCycleStartDay,
+            asOfDate = timeProvider.today(),
+        ).endInclusive
+        val endDateKind = if (activePeriod.validUntil != null) {
+            ContractDateKind.CONTRACT_END
+        } else {
+            ContractDateKind.NEXT_CYCLE_END
+        }
+
+        return UsageProfileSummaryFormatter.format(
+            UsageProfileSummaryInput(
+                meterType = meterType,
+                annualConsumptionByRole = consumptionByRole,
+                consumptionBasis = basis,
+                gasThermalKwh = gasThermalKwh,
+                basePriceEurPerMonth = activePeriod.basePriceEurPerMonth,
+                workPriceCtPerKwh = activePeriod.workPriceCtPerKwh,
+                workPriceHtCtPerKwh = activePeriod.workPriceHtCtPerKwh,
+                workPriceNtCtPerKwh = activePeriod.workPriceNtCtPerKwh,
+                feedInTariffCtPerKwh = activePeriod.feedInTariffCtPerKwh,
+                waterPriceEurPerM3 = activePeriod.waterPriceEurPerM3,
+                wastewaterPriceEurPerM3 = activePeriod.wastewaterPriceEurPerM3,
+                excludeWastewater = activePeriod.excludeWastewater,
+                monthlyPrepaymentEur = activePeriod.monthlyPrepaymentEur.takeIf { it > BigDecimal.ZERO },
+                prepaymentMonthsPerYear = contract.prepaymentMonthsPerYear,
+                relevantEndDate = endDate,
+                relevantEndDateKind = endDateKind,
+                postalCode = state.postalCode.ifBlank { null },
+                language = language,
+            ),
+        )
+    }
+
     private fun buildInitialDraft(
         activePeriod: TariffPeriod,
         baseline: AnnualConsumptionBaseline,
     ): SimulatorDraftState {
         val consumptionTexts = baseline.annualConsumptionByRole.mapValues { (_, amount) ->
-            if (baseline.hasHistoricalData) formatPlainInput(amount) else ""
+            if (baseline.hasHistoricalData) formatConsumptionInput(amount) else ""
         }
         return SimulatorDraftState(
             initialized = true,
@@ -273,6 +381,11 @@ class TariffSimulatorViewModel @Inject constructor(
 
     private fun formatPlainInput(value: BigDecimal): String =
         GermanNumberFormat.formatInputDecimal(value)
+
+    companion object {
+        internal fun formatConsumptionInput(value: BigDecimal): String =
+            GermanNumberFormat.formatInputDecimal(value.setScale(1, RoundingMode.HALF_UP))
+    }
 
     private fun buildTimelinesByRole(
         supplyPointMeters: List<MeterWithRegisters>,

@@ -392,4 +392,116 @@ class MeterOcrParserTest {
         assertEquals(0, BigDecimal("1234.567").compareTo(top!!.value))
         assertEquals(OcrPlausibilityStatus.PLAUSIBLE, top.plausibilityStatus)
     }
+
+    @Test
+    fun `filters clipped left OBIS 8_0 and right unit k on Iskra 007573 and normalizes leading zeros`() {
+        val ctx = contextFor(
+            role = RegisterRole.SINGLE_TARIFF,
+            obisCode = "1.8.0",
+            rolloverDigits = 6,
+            existingReadings = listOf(prevReading("7412", daysAgo = 14L)),
+        )
+
+        val elements = listOf(
+            OcrTextElement("8.0", NormalizedRect(left = 0.02f, top = 0.28f, right = 0.14f, bottom = 0.50f)),
+            OcrTextElement("007573k", NormalizedRect(left = 0.22f, top = 0.16f, right = 0.84f, bottom = 0.80f)),
+        )
+
+        val structured = MeterOcrParser.parse(
+            rawText = "8.0 007573k",
+            context = ctx,
+            elements = elements,
+        )
+        assertTrue(structured.candidates.none { it.value.compareTo(BigDecimal("8.0")) == 0 })
+        assertEquals(0, BigDecimal("7573").compareTo(structured.topCandidate!!.value))
+        assertEquals("7573", structured.topCandidate!!.canonicalKey)
+        assertEquals(OcrPlausibilityStatus.PLAUSIBLE, structured.topCandidate!!.plausibilityStatus)
+
+        val plain = MeterOcrParser.parse(
+            rawText = "8.0 007573 k",
+            context = ctx,
+        )
+        assertTrue(plain.candidates.none { it.value.compareTo(BigDecimal("8.0")) == 0 })
+        assertEquals(0, BigDecimal("7573").compareTo(plain.topCandidate!!.value))
+        assertEquals("7573", plain.topCandidate!!.canonicalKey)
+
+        // Genuine low decimal water meter reading "8.0" centered on screen must NOT be discarded.
+        val waterCtx = contextFor(
+            role = RegisterRole.WATER_VOLUME,
+            obisCode = null,
+            rolloverDigits = 5,
+            existingReadings = listOf(prevReading("6.5", daysAgo = 14L)),
+        )
+        val waterResult = MeterOcrParser.parse(
+            rawText = "8.0",
+            context = waterCtx,
+            elements = listOf(
+                OcrTextElement("8.0", NormalizedRect(left = 0.32f, top = 0.18f, right = 0.68f, bottom = 0.82f)),
+            ),
+        )
+        assertNotNull(waterResult.topCandidate)
+        assertEquals(0, BigDecimal("8.0").compareTo(waterResult.topCandidate!!.value))
+    }
+
+    @Test
+    fun `parses Iskra 7574 kWh with L1 phase indicator cleanly and merges plausible Pass 2 over Check-value 1574`() {
+        val ctx = contextFor(
+            role = RegisterRole.SINGLE_TARIFF,
+            obisCode = "1.8.0",
+            rolloverDigits = 6,
+            existingReadings = listOf(prevReading("7007", daysAgo = 30L)),
+        )
+
+        val pass2Elements = listOf(
+            OcrTextElement("7574", NormalizedRect(left = 0.24f, top = 0.18f, right = 0.70f, bottom = 0.80f)),
+            OcrTextElement("kWh", NormalizedRect(left = 0.74f, top = 0.48f, right = 0.92f, bottom = 0.76f)),
+            OcrTextElement("L1", NormalizedRect(left = 0.04f, top = 0.68f, right = 0.14f, bottom = 0.86f)),
+        )
+        val pass2Result = MeterOcrParser.parse(
+            rawText = "7574 kWh\nL1",
+            context = ctx,
+            elements = pass2Elements,
+        )
+
+        assertEquals(1, pass2Result.candidates.size)
+        assertEquals(0, BigDecimal("7574").compareTo(pass2Result.topCandidate!!.value))
+        assertEquals(OcrPlausibilityStatus.PLAUSIBLE, pass2Result.topCandidate!!.plausibilityStatus)
+
+        // Pass 1 flipped leading 7 -> 1 ("1574" -> WARNING/Check value against 7007)
+        val pass1Result = MeterOcrParser.parse(
+            rawText = "1574 kWh\nL1",
+            context = ctx,
+        )
+        assertEquals(OcrPlausibilityStatus.WARNING, pass1Result.topCandidate!!.plausibilityStatus)
+
+        // Merging Pass 1 + Pass 2 reliably puts plausible 7574 first while keeping 1574 as secondary.
+        val merged = MeterOcrParser.mergePassResults(primary = pass1Result, secondary = pass2Result)
+        assertEquals(0, BigDecimal("7574").compareTo(merged.topCandidate!!.value))
+        assertEquals(OcrPlausibilityStatus.PLAUSIBLE, merged.topCandidate!!.plausibilityStatus)
+        assertEquals(2, merged.candidates.size)
+    }
+
+    @Test
+    fun `parses QUNDIS 12937 kWh and Iskra 007573 without history cleanly`() {
+        val qundisCtx = contextFor(
+            role = RegisterRole.HEAT_ENERGY,
+            obisCode = null,
+            rolloverDigits = 5,
+            existingReadings = listOf(prevReading("12713", daysAgo = 20L)),
+        )
+        val qundis = MeterOcrParser.parse(rawText = "12937 kWh", context = qundisCtx)
+        assertEquals(0, BigDecimal("12937").compareTo(qundis.topCandidate!!.value))
+        assertEquals(OcrPlausibilityStatus.PLAUSIBLE, qundis.topCandidate!!.plausibilityStatus)
+
+        val noHistoryCtx = contextFor(
+            role = RegisterRole.SINGLE_TARIFF,
+            obisCode = "1.8.0",
+            rolloverDigits = 6,
+            existingReadings = emptyList(),
+        )
+        val noHistory = MeterOcrParser.parse(rawText = "007573 kWh", context = noHistoryCtx)
+        assertEquals(0, BigDecimal("7573").compareTo(noHistory.topCandidate!!.value))
+        assertEquals("7573", noHistory.topCandidate!!.canonicalKey)
+        assertEquals(OcrPlausibilityStatus.NO_HISTORY, noHistory.topCandidate!!.plausibilityStatus)
+    }
 }

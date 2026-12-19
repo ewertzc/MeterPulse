@@ -30,6 +30,7 @@ import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.EditNote
 import androidx.compose.material.icons.rounded.PhotoCamera
 import androidx.compose.material.icons.rounded.PictureAsPdf
+import androidx.compose.material.icons.rounded.QrCodeScanner
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
@@ -78,9 +79,12 @@ import androidx.navigation.compose.NavHost
 import androidx.navigation.compose.composable
 import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.rememberNavController
+import androidx.navigation.toRoute
 import com.meterpulse.app.R
 import com.meterpulse.app.data.reminder.ReminderLaunchAction
 import com.meterpulse.app.domain.model.MeterWithRegisters
+import com.meterpulse.app.domain.qr.MeterQrLabelSpec
+import com.meterpulse.app.domain.qr.QrMeterRouteDecision
 import com.meterpulse.app.ui.analytics.AnalyticsScreen
 import com.meterpulse.app.ui.analytics.AnalyticsViewModel
 import com.meterpulse.app.ui.common.labelRes
@@ -93,13 +97,16 @@ import com.meterpulse.app.ui.contracts.TariffSimulatorScreen
 import com.meterpulse.app.ui.dashboard.DashboardEvent
 import com.meterpulse.app.ui.dashboard.DashboardViewModel
 import com.meterpulse.app.ui.dashboard.MeterFormSheet
+import com.meterpulse.app.ui.dashboard.MeterRoundScreen
 import com.meterpulse.app.ui.dashboard.OverviewScreen
 import com.meterpulse.app.ui.dashboard.QuickReadingBottomSheet
 import com.meterpulse.app.ui.meter.MeterDetailScreen
 import com.meterpulse.app.ui.navigation.MeterPulseDestination
 import com.meterpulse.app.ui.navigation.MeterPulseTopLevelTabs
-import com.meterpulse.app.ui.ocr.OcrScanTransferResult
 import com.meterpulse.app.ui.ocr.OcrScannerScreen
+import com.meterpulse.app.ui.qr.QrLabelExportEvent
+import com.meterpulse.app.ui.qr.QrLabelExportViewModel
+import com.meterpulse.app.ui.qr.QrScannerScreen
 import com.meterpulse.app.ui.report.AnnualReportExportEvent
 import com.meterpulse.app.ui.report.AnnualReportExportSheet
 import com.meterpulse.app.ui.report.AnnualReportExportViewModel
@@ -109,8 +116,6 @@ import com.meterpulse.app.ui.settings.HomeAssistantScreen
 import com.meterpulse.app.ui.settings.SettingsScreen
 import com.meterpulse.app.ui.theme.MeterPulseThemeTokens
 import kotlinx.coroutines.launch
-import kotlinx.serialization.encodeToString
-import kotlinx.serialization.json.Json
 
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalMaterial3ExpressiveApi::class)
 @Composable
@@ -120,8 +125,11 @@ fun MeterPulseApp(
     analyticsViewModel: AnalyticsViewModel = hiltViewModel(),
     contractsViewModel: ContractsViewModel = hiltViewModel(),
     annualReportViewModel: AnnualReportExportViewModel = hiltViewModel(),
+    qrLabelExportViewModel: QrLabelExportViewModel = hiltViewModel(),
     pendingReminderAction: ReminderLaunchAction? = null,
     onConsumeReminderAction: () -> Unit = {},
+    pendingQrMeterId: Long? = null,
+    onConsumeQrMeterId: () -> Unit = {},
 ) {
     val shellState by viewModel.uiState.collectAsStateWithLifecycle()
     val dashboardState by dashboardViewModel.uiState.collectAsStateWithLifecycle()
@@ -139,25 +147,6 @@ fun MeterPulseApp(
 
     var fabMenuExpanded by rememberSaveable { mutableStateOf(false) }
     var showScanMeterPicker by rememberSaveable { mutableStateOf(false) }
-
-    // Draft-safe OCR result hand-off via NavBackStackEntry.savedStateHandle
-    // to the exact same DashboardViewModel instance without losing any sheet draft fields.
-    val ocrResultJson by remember(navBackStackEntry) {
-        navBackStackEntry?.savedStateHandle?.getStateFlow<String?>(
-            OcrScanTransferResult.SAVED_STATE_KEY,
-            null,
-        ) ?: kotlinx.coroutines.flow.MutableStateFlow(null)
-    }.collectAsStateWithLifecycle()
-
-    LaunchedEffect(ocrResultJson, navBackStackEntry) {
-        val rawJson = ocrResultJson ?: return@LaunchedEffect
-        navBackStackEntry?.savedStateHandle?.remove<String>(OcrScanTransferResult.SAVED_STATE_KEY)
-        runCatching {
-            Json.decodeFromString<OcrScanTransferResult>(rawJson)
-        }.onSuccess { result ->
-            dashboardViewModel.applyOcrScanResult(result)
-        }
-    }
 
     LaunchedEffect(dashboardViewModel) {
         dashboardViewModel.events.collect { event ->
@@ -220,10 +209,44 @@ fun MeterPulseApp(
         }
     }
 
+    LaunchedEffect(qrLabelExportViewModel) {
+        qrLabelExportViewModel.events.collect { event ->
+            when (event) {
+                is QrLabelExportEvent.LaunchSharePdf -> {
+                    val shareIntent = Intent(Intent.ACTION_SEND).apply {
+                        type = "application/pdf"
+                        putExtra(Intent.EXTRA_STREAM, event.uri)
+                        putExtra(Intent.EXTRA_SUBJECT, event.fileName.removeSuffix(".pdf"))
+                        clipData = ClipData.newRawUri("", event.uri)
+                        addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                    }
+                    val chooser = Intent.createChooser(
+                        shareIntent,
+                        resources.getString(R.string.qr_pdf_share_chooser_title),
+                    ).apply {
+                        addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                    }
+                    runCatching { context.startActivity(chooser) }.onFailure { err ->
+                        snackbarHostState.showSnackbar(
+                            resources.getString(R.string.pdf_export_failed, err.message ?: "Share"),
+                        )
+                    }
+                }
+                QrLabelExportEvent.NoActiveMeters ->
+                    snackbarHostState.showSnackbar(resources.getString(R.string.qr_labels_empty_snackbar))
+                is QrLabelExportEvent.ExportFailed ->
+                    snackbarHostState.showSnackbar(
+                        resources.getString(R.string.pdf_export_failed, event.reason ?: "I/O"),
+                    )
+            }
+        }
+    }
+
     val isOnOverview = currentDestination?.hasRoute<MeterPulseDestination.Overview>() ?: true
     val isOnAnalytics = currentDestination?.hasRoute<MeterPulseDestination.Analytics>() == true
     val isOnContracts = currentDestination?.hasRoute<MeterPulseDestination.Contracts>() == true
     val isOnOcrScanner = currentDestination?.hasRoute<MeterPulseDestination.OcrScanner>() == true
+    val isOnQrScanner = currentDestination?.hasRoute<MeterPulseDestination.QrScanner>() == true
     val isTopLevel = currentDestination == null ||
         MeterPulseTopLevelTabs.any { tab -> currentDestination.hasRoute(tab.destination::class) }
     val currentTitleRes = MeterPulseTopLevelTabs
@@ -302,6 +325,18 @@ fun MeterPulseApp(
                     onConsumeReminderAction()
                 }
             }
+            ReminderLaunchAction.OPEN_METER_ROUND -> {
+                // Wait for the first loaded DB state on cold start before checking < 2 active meters
+                if (!dashboardState.isLoading) {
+                    navigateToTopLevel(MeterPulseDestination.Overview)
+                    if (dashboardViewModel.startMeterRound()) {
+                        navController.navigate(MeterPulseDestination.MeterRound) {
+                            launchSingleTop = true
+                        }
+                    }
+                    onConsumeReminderAction()
+                }
+            }
             ReminderLaunchAction.OPEN_CONTRACTS -> {
                 navigateToTopLevel(MeterPulseDestination.Contracts)
                 onConsumeReminderAction()
@@ -312,6 +347,35 @@ fun MeterPulseApp(
             }
             null -> Unit
         }
+    }
+
+    // One-shot cold- & warm-start deep-link handling for `meterpulse://meter/{id}` QR stickers.
+    LaunchedEffect(pendingQrMeterId, dashboardState.isLoading) {
+        val targetMeterId = pendingQrMeterId ?: return@LaunchedEffect
+        if (dashboardState.isLoading) return@LaunchedEffect
+
+        val activeIds = dashboardState.snapshot.activeMeters
+            .map { it.meterWithRegisters.meter.id }
+            .toSet()
+        navigateToTopLevel(MeterPulseDestination.Overview)
+        when (MeterQrLabelSpec.resolveRoute(targetMeterId, activeIds)) {
+            is QrMeterRouteDecision.OpenScanner -> {
+                fabMenuExpanded = false
+                showScanMeterPicker = false
+                navController.navigate(
+                    MeterPulseDestination.OcrScanner(
+                        meterId = targetMeterId,
+                        initialRegisterId = null,
+                    ),
+                ) {
+                    launchSingleTop = true
+                }
+            }
+            QrMeterRouteDecision.NotFoundOrArchived -> {
+                snackbarHostState.showSnackbar(resources.getString(R.string.qr_meter_not_found))
+            }
+        }
+        onConsumeQrMeterId()
     }
 
     fun launchOcrScanner(meterId: Long) {
@@ -341,6 +405,22 @@ fun MeterPulseApp(
                         )
                     },
                     actions = {
+                        if (isOnOverview && hasMeters) {
+                            IconButton(
+                                onClick = {
+                                    fabMenuExpanded = false
+                                    navController.navigate(MeterPulseDestination.QrScanner) {
+                                        launchSingleTop = true
+                                    }
+                                },
+                                modifier = Modifier.defaultMinSize(minWidth = 48.dp, minHeight = 48.dp),
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.QrCodeScanner,
+                                    contentDescription = stringResource(R.string.qr_scan_action_cd),
+                                )
+                            }
+                        }
                         if (isOnAnalytics) {
                             IconButton(
                                 onClick = {
@@ -505,6 +585,43 @@ fun MeterPulseApp(
                         onDismissDeleteArchivedMeter = dashboardViewModel::dismissDeleteArchivedMeter,
                         onConfirmDeleteArchivedMeter = dashboardViewModel::confirmDeleteArchivedMeter,
                         onNavigateToContracts = { navigateToTopLevel(MeterPulseDestination.Contracts) },
+                        onStartMeterRound = {
+                            fabMenuExpanded = false
+                            if (dashboardViewModel.startMeterRound()) {
+                                navController.navigate(MeterPulseDestination.MeterRound) {
+                                    launchSingleTop = true
+                                }
+                            }
+                        },
+                    )
+                }
+
+                composable<MeterPulseDestination.MeterRound> {
+                    MeterRoundScreen(
+                        roundState = dashboardState.meterRound,
+                        activeMeters = activeMeters,
+                        onDateChange = dashboardViewModel::updateMeterRoundDate,
+                        onValueChange = dashboardViewModel::updateMeterRoundValue,
+                        onRolloverToggle = dashboardViewModel::toggleMeterRoundRollover,
+                        onNoteChange = dashboardViewModel::updateMeterRoundNote,
+                        onRemovePhoto = dashboardViewModel::removeMeterRoundPhoto,
+                        onOpenOcrScanner = { meterId, initialRegisterId ->
+                            navController.navigate(
+                                MeterPulseDestination.OcrScanner(
+                                    meterId = meterId,
+                                    initialRegisterId = initialRegisterId,
+                                    forMeterRound = true,
+                                ),
+                            )
+                        },
+                        onSaveAndNext = { dashboardViewModel.saveCurrentMeterInRound() },
+                        onSkipCurrent = dashboardViewModel::skipCurrentMeterInRound,
+                        onDismissOutlierDialog = dashboardViewModel::dismissMeterRoundOutlierDialog,
+                        onConfirmSaveDespiteOutlier = dashboardViewModel::confirmMeterRoundSaveDespiteOutlier,
+                        onFinishAndClose = {
+                            dashboardViewModel.closeMeterRound()
+                            navController.popBackStack()
+                        },
                     )
                 }
 
@@ -519,6 +636,7 @@ fun MeterPulseApp(
                                 popUpTo<MeterPulseDestination.Overview>()
                             }
                         },
+                        onExportQrLabel = qrLabelExportViewModel::exportSingleMeterLabel,
                     )
                 }
 
@@ -546,6 +664,7 @@ fun MeterPulseApp(
                         onAddTariffPeriod = contractsViewModel::openCreateTariffPeriod,
                         onEditTariffPeriod = contractsViewModel::openEditTariffPeriod,
                         onDeleteTariffPeriod = contractsViewModel::requestDeletePeriod,
+                        onTogglePastContractsExpanded = contractsViewModel::togglePastContractsExpanded,
                         onToggleArchivedExpanded = contractsViewModel::toggleArchivedExpanded,
                         onNavigateToOverview = { navigateToTopLevel(MeterPulseDestination.Overview) },
                         onOpenProviderReport = {
@@ -584,6 +703,9 @@ fun MeterPulseApp(
                         onOpenAnnualReport = {
                             annualReportViewModel.openSheet()
                         },
+                        onPrintAllQrLabels = {
+                            qrLabelExportViewModel.exportAllActiveMeterLabels(activeMeters)
+                        },
                         onOpenHomeAssistant = {
                             navController.navigate(MeterPulseDestination.HomeAssistant)
                         },
@@ -613,14 +735,49 @@ fun MeterPulseApp(
                     )
                 }
 
-                composable<MeterPulseDestination.OcrScanner> {
+                composable<MeterPulseDestination.QrScanner> {
+                    QrScannerScreen(
+                        onClose = { navController.popBackStack() },
+                        onMeterQrScanned = { scannedMeterId ->
+                            val activeIds = dashboardState.snapshot.activeMeters
+                                .map { it.meterWithRegisters.meter.id }
+                                .toSet()
+                            when (MeterQrLabelSpec.resolveRoute(scannedMeterId, activeIds)) {
+                                is QrMeterRouteDecision.OpenScanner -> {
+                                    navController.navigate(
+                                        MeterPulseDestination.OcrScanner(
+                                            meterId = scannedMeterId,
+                                            initialRegisterId = null,
+                                        ),
+                                    ) {
+                                        popUpTo<MeterPulseDestination.QrScanner> { inclusive = true }
+                                        launchSingleTop = true
+                                    }
+                                }
+                                QrMeterRouteDecision.NotFoundOrArchived -> {
+                                    navController.popBackStack()
+                                    coroutineScope.launch {
+                                        snackbarHostState.showSnackbar(
+                                            resources.getString(R.string.qr_meter_not_found),
+                                        )
+                                    }
+                                }
+                            }
+                        },
+                    )
+                }
+
+                composable<MeterPulseDestination.OcrScanner> { backStackEntry ->
+                    val route = backStackEntry.toRoute<MeterPulseDestination.OcrScanner>()
                     OcrScannerScreen(
                         onCancel = { navController.popBackStack() },
                         onApplyResult = { result ->
-                            val encoded = Json.encodeToString(result)
-                            navController.previousBackStackEntry
-                                ?.savedStateHandle
-                                ?.set(OcrScanTransferResult.SAVED_STATE_KEY, encoded)
+                            // Single-shot direct delivery to Activity-scoped DashboardViewModel:
+                            // avoids SavedStateHandle.StateFlow replay when navigating back after
+                            // finishing a MeterRound.
+                            dashboardViewModel.applyOcrScanResult(
+                                result.copy(forMeterRound = route.forMeterRound),
+                            )
                             navController.popBackStack()
                         },
                     )
@@ -657,7 +814,7 @@ fun MeterPulseApp(
 
     // Quick-Reading ModalBottomSheet (2-Tap flow from Overview, Analytics, or MeterDetail;
     // temporarily hidden while the full-screen OCR scanner is on top, preserving all draft state).
-    if (!isOnOcrScanner) {
+    if (!isOnOcrScanner && !isOnQrScanner) {
         dashboardState.quickReadingSheet?.let { sheetState ->
             QuickReadingBottomSheet(
                 sheetState = sheetState,
@@ -726,6 +883,9 @@ fun MeterPulseApp(
         onConfirmDeleteContract = contractsViewModel::confirmDeleteContract,
         onDismissDeletePeriod = contractsViewModel::dismissDeletePeriod,
         onConfirmDeletePeriod = contractsViewModel::confirmDeletePeriod,
+        onScanDocumentUri = contractsViewModel::scanDocumentUriForPrefill,
+        onScanCameraFile = contractsViewModel::scanCameraFileForPrefill,
+        onClearCameraScanCache = contractsViewModel::clearEphemeralCameraScanCache,
     )
 }
 

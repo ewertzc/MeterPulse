@@ -1,5 +1,8 @@
 package com.meterpulse.app.ui.contracts
 
+import android.content.ClipData
+import android.content.ClipboardManager
+import android.content.Context
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -18,7 +21,10 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.automirrored.rounded.TrendingDown
+import androidx.compose.material.icons.automirrored.rounded.TrendingFlat
 import androidx.compose.material.icons.automirrored.rounded.TrendingUp
+import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.ContentCopy
 import androidx.compose.material.icons.rounded.Info
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -26,8 +32,11 @@ import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.SnackbarHost
+import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
@@ -36,8 +45,12 @@ import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalResources
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
@@ -47,15 +60,18 @@ import androidx.hilt.lifecycle.viewmodel.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.meterpulse.app.R
 import com.meterpulse.app.domain.math.TariffSimulationResult
+import com.meterpulse.app.domain.math.UsageSummaryLanguage
 import com.meterpulse.app.domain.model.MeterType
 import com.meterpulse.app.domain.model.TariffPeriod
 import com.meterpulse.app.ui.common.GermanNumberFormat
+import com.meterpulse.app.ui.common.activeLocale
 import com.meterpulse.app.ui.common.labelRes
 import com.meterpulse.app.ui.components.MediumSemanticBadge
 import com.meterpulse.app.ui.components.MeterPulseCard
 import com.meterpulse.app.ui.theme.MeterPulseThemeTokens
 import com.meterpulse.app.ui.theme.withTabularNumerals
 import java.math.BigDecimal
+import kotlinx.coroutines.launch
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -64,9 +80,32 @@ fun TariffSimulatorScreen(
     viewModel: TariffSimulatorViewModel = hiltViewModel(),
 ) {
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
+    val context = LocalContext.current
+    val resources = LocalResources.current
+    val snackbarHostState = remember { SnackbarHostState() }
+    val scope = rememberCoroutineScope()
+
+    fun copyUsageSummary() {
+        val language = if (resources.activeLocale().language.equals("de", ignoreCase = true)) {
+            UsageSummaryLanguage.DE
+        } else {
+            UsageSummaryLanguage.EN
+        }
+        val summary = viewModel.buildUsageSummaryText(language) ?: return
+        val label = resources.getString(R.string.simulator_copy_summary_label)
+        val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
+        clipboard?.setPrimaryClip(ClipData.newPlainText(label, summary))
+        scope.launch {
+            snackbarHostState.currentSnackbarData?.dismiss()
+            snackbarHostState.showSnackbar(
+                resources.getString(R.string.simulator_copy_summary_snackbar),
+            )
+        }
+    }
 
     Scaffold(
         containerColor = MaterialTheme.colorScheme.background,
+        snackbarHost = { SnackbarHost(hostState = snackbarHostState) },
         topBar = {
             TopAppBar(
                 title = {
@@ -242,6 +281,60 @@ fun TariffSimulatorScreen(
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
                 }
+
+                HorizontalDivider(
+                    color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.65f),
+                )
+
+                // Optional 5-digit postal code (local DataStore only) + 1-tap privacy-safe usage summary copy
+                OutlinedTextField(
+                    value = uiState.postalCode,
+                    onValueChange = viewModel::updatePostalCode,
+                    label = { Text(stringResource(R.string.simulator_postal_code_label)) },
+                    supportingText = {
+                        Text(
+                            text = stringResource(R.string.simulator_postal_code_hint),
+                            style = MaterialTheme.typography.labelSmall,
+                        )
+                    },
+                    trailingIcon = if (uiState.postalCode.isNotEmpty()) {
+                        {
+                            IconButton(
+                                onClick = { viewModel.updatePostalCode("") },
+                                modifier = Modifier.defaultMinSize(minWidth = 48.dp, minHeight = 48.dp),
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.Close,
+                                    contentDescription = stringResource(R.string.common_close),
+                                    modifier = Modifier.size(18.dp),
+                                )
+                            }
+                        }
+                    } else {
+                        null
+                    },
+                    singleLine = true,
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                    textStyle = MaterialTheme.typography.bodyLarge.withTabularNumerals(),
+                    modifier = Modifier.fillMaxWidth(),
+                )
+
+                OutlinedButton(
+                    onClick = ::copyUsageSummary,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .defaultMinSize(minHeight = 48.dp),
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.ContentCopy,
+                        contentDescription = null,
+                        modifier = Modifier.size(18.dp),
+                    )
+                    Text(
+                        text = stringResource(R.string.simulator_copy_summary_action),
+                        modifier = Modifier.padding(start = 8.dp),
+                    )
+                }
             }
 
             // 3. Alternative Tariff Input Card (tailored to meter medium)
@@ -282,6 +375,18 @@ fun TariffSimulatorScreen(
     }
 }
 
+internal enum class SimulatorSavingsTone {
+    SAVINGS,
+    NEUTRAL,
+    EXTRA_COST,
+}
+
+internal fun classifySimulatorSavingsTone(savingsEur: BigDecimal): SimulatorSavingsTone = when {
+    savingsEur > BigDecimal.ZERO -> SimulatorSavingsTone.SAVINGS
+    savingsEur < BigDecimal.ZERO -> SimulatorSavingsTone.EXTRA_COST
+    else -> SimulatorSavingsTone.NEUTRAL
+}
+
 @Composable
 private fun SimulationResultCard(
     result: TariffSimulationResult?,
@@ -305,19 +410,30 @@ private fun SimulationResultCard(
             return@MeterPulseCard
         }
 
-        val isSavingYear1 = result.year1SavingsEur >= BigDecimal.ZERO
-        val bannerAccent = if (isSavingYear1) semantic.balanceCredit else semantic.balanceDeficit
-        val bannerContainer = if (isSavingYear1) semantic.balanceCreditContainer else semantic.balanceDeficitContainer
-        val bannerIcon = if (isSavingYear1) {
-            Icons.AutoMirrored.Rounded.TrendingDown
-        } else {
-            Icons.AutoMirrored.Rounded.TrendingUp
+        val year1Tone = classifySimulatorSavingsTone(result.year1SavingsEur)
+        val bannerAccent = when (year1Tone) {
+            SimulatorSavingsTone.SAVINGS -> semantic.balanceCredit
+            SimulatorSavingsTone.NEUTRAL -> MaterialTheme.colorScheme.onSurfaceVariant
+            SimulatorSavingsTone.EXTRA_COST -> semantic.balanceDeficit
+        }
+        val bannerContainer = when (year1Tone) {
+            SimulatorSavingsTone.SAVINGS -> semantic.balanceCreditContainer
+            SimulatorSavingsTone.NEUTRAL -> MaterialTheme.colorScheme.surfaceContainer
+            SimulatorSavingsTone.EXTRA_COST -> semantic.balanceDeficitContainer
+        }
+        val bannerIcon = when (year1Tone) {
+            SimulatorSavingsTone.SAVINGS -> Icons.AutoMirrored.Rounded.TrendingDown
+            SimulatorSavingsTone.NEUTRAL -> Icons.AutoMirrored.Rounded.TrendingFlat
+            SimulatorSavingsTone.EXTRA_COST -> Icons.AutoMirrored.Rounded.TrendingUp
         }
 
         val primaryLabel = when {
-            result.hasSwitchingBonus && isSavingYear1 -> stringResource(R.string.simulator_savings_year1_label)
-            result.hasSwitchingBonus && !isSavingYear1 -> stringResource(R.string.simulator_extra_year1_label)
-            isSavingYear1 -> stringResource(R.string.simulator_savings_annual_label)
+            year1Tone == SimulatorSavingsTone.NEUTRAL -> stringResource(R.string.simulator_no_difference_label)
+            result.hasSwitchingBonus && year1Tone == SimulatorSavingsTone.SAVINGS ->
+                stringResource(R.string.simulator_savings_year1_label)
+            result.hasSwitchingBonus && year1Tone == SimulatorSavingsTone.EXTRA_COST ->
+                stringResource(R.string.simulator_extra_year1_label)
+            year1Tone == SimulatorSavingsTone.SAVINGS -> stringResource(R.string.simulator_savings_annual_label)
             else -> stringResource(R.string.simulator_extra_annual_label)
         }
         val primaryAmount = GermanNumberFormat.formatCurrency(result.year1SavingsEur.abs())
@@ -387,15 +503,19 @@ private fun SimulationResultCard(
         // Fair Year 2+ ongoing comparison whenever a one-time switching bonus is configured
         if (result.hasSwitchingBonus) {
             HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
-            val isSavingYear2 = result.year2PlusSavingsEur >= BigDecimal.ZERO
-            val year2Color = if (isSavingYear2) semantic.balanceCredit else semantic.balanceDeficit
-            val year2DeltaLabel = if (isSavingYear2) {
-                stringResource(
+            val year2Tone = classifySimulatorSavingsTone(result.year2PlusSavingsEur)
+            val year2Color = when (year2Tone) {
+                SimulatorSavingsTone.SAVINGS -> semantic.balanceCredit
+                SimulatorSavingsTone.NEUTRAL -> MaterialTheme.colorScheme.onSurfaceVariant
+                SimulatorSavingsTone.EXTRA_COST -> semantic.balanceDeficit
+            }
+            val year2DeltaLabel = when (year2Tone) {
+                SimulatorSavingsTone.SAVINGS -> stringResource(
                     R.string.simulator_year2_savings_compact,
                     GermanNumberFormat.formatCurrency(result.year2PlusSavingsEur.abs()),
                 )
-            } else {
-                stringResource(
+                SimulatorSavingsTone.NEUTRAL -> GermanNumberFormat.formatCurrency(BigDecimal.ZERO)
+                SimulatorSavingsTone.EXTRA_COST -> stringResource(
                     R.string.simulator_year2_extra_compact,
                     GermanNumberFormat.formatCurrency(result.year2PlusSavingsEur.abs()),
                 )
@@ -568,6 +688,8 @@ private fun AlternativeTariffInputsCard(
                     onValueChange = viewModel::updateFeedInTariff,
                 )
             }
+
+            MeterType.BALCONY_SOLAR -> Unit
 
             MeterType.WATER_COLD,
             MeterType.WATER_HOT,

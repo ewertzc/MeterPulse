@@ -1,5 +1,7 @@
 package com.meterpulse.app.domain.usecase
 
+import com.meterpulse.app.domain.math.BalconySolarSavingsCalculator
+import com.meterpulse.app.domain.math.BalconySolarSummary
 import com.meterpulse.app.domain.math.BonusAllocationMode
 import com.meterpulse.app.domain.math.ConsumptionInterpolator
 import com.meterpulse.app.domain.math.ConsumptionOutlierDetector
@@ -75,6 +77,7 @@ data class MeterCardSummary(
     val readingCount: Int,
     val sparkline: MeterSparklineData = MeterSparklineData(),
     val latestOutlier: OutlierAssessment? = null,
+    val balconySolarSummary: BalconySolarSummary? = null,
 )
 
 data class ContractAmpelItem(
@@ -174,11 +177,28 @@ object BuildDashboardSnapshotUseCase {
 
             val latestDate = registerSummaries.mapNotNull { it.latestReading?.readingDate }.maxOrNull()
             val supplyPointContracts = contractsBySupplyPoint[supplyPointId].orEmpty()
+            val isBalconySolar = activeMeter.meter.meterType.isBalconySolar
             val activeContracts = supplyPointContracts.filter { it.contract.isActive }
-            val primaryContract = activeContracts.firstOrNull()?.contract
-                ?: supplyPointContracts.firstOrNull()?.contract
+            val primaryContract = if (isBalconySolar) {
+                null
+            } else {
+                activeContracts.firstOrNull()?.contract
+                    ?: supplyPointContracts.firstOrNull()?.contract
+            }
 
-            val projection = if (supplyPointContracts.isNotEmpty()) {
+            val balconySolarSummary = if (isBalconySolar) {
+                BalconySolarSavingsCalculator.buildSummary(
+                    timeline = timelinesByRole[RegisterRole.SOLAR_GENERATION],
+                    balconySolarContracts = supplyPointContracts,
+                    allMeters = allMeters,
+                    allContracts = allContracts,
+                    asOfDate = asOfDate,
+                )
+            } else {
+                null
+            }
+
+            val projection = if (!isBalconySolar && supplyPointContracts.isNotEmpty()) {
                 PrepaymentProjectionEngine.projectBillingCycle(
                     meterType = activeMeter.meter.meterType,
                     timelinesByRole = timelinesByRole,
@@ -190,7 +210,7 @@ object BuildDashboardSnapshotUseCase {
                 null
             }
 
-            if (projection != null && primaryContract != null && activeContracts.isNotEmpty()) {
+            if (!isBalconySolar && projection != null && primaryContract != null && activeContracts.isNotEmpty()) {
                 val hasPrepaymentConfigured =
                     (projection.projectedPrepaymentTotalEur ?: BigDecimal.ZERO) > BigDecimal.ZERO
                 val prepaymentCoverageFraction = computePrepaymentCoverageFraction(
@@ -213,13 +233,17 @@ object BuildDashboardSnapshotUseCase {
                 )
             }
 
-            val observedPeriodCost = computeObservedPeriodCost(
-                meter = activeMeter,
-                timelinesByRole = timelinesByRole,
-                contracts = supplyPointContracts,
-                projection = projection,
-                asOfDate = asOfDate,
-            )
+            val observedPeriodCost = if (isBalconySolar) {
+                null
+            } else {
+                computeObservedPeriodCost(
+                    meter = activeMeter,
+                    timelinesByRole = timelinesByRole,
+                    contracts = supplyPointContracts,
+                    projection = projection,
+                    asOfDate = asOfDate,
+                )
+            }
 
             val sparkline = buildSparklineData(
                 meterType = activeMeter.meter.meterType,
@@ -256,12 +280,13 @@ object BuildDashboardSnapshotUseCase {
                 readingCount = meterReadingCount,
                 sparkline = sparkline,
                 latestOutlier = latestOutlier,
+                balconySolarSummary = balconySolarSummary,
             )
         }
 
         val ampelSummary = aggregateAmpel(
             contractItems = contractItems,
-            hasMeters = activeMeters.isNotEmpty(),
+            hasMeters = activeMeters.any { !it.meter.meterType.isBalconySolar },
             thresholds = thresholds,
         )
 

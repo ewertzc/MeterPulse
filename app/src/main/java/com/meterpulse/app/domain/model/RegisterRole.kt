@@ -36,6 +36,12 @@ enum class RegisterRole(
         medium = UtilityMedium.PV_FEED_IN,
         unit = MeasurementUnit.KWH,
     ),
+    SOLAR_GENERATION(
+        displayNameDe = "Solarerzeugung",
+        defaultObisCode = null,
+        medium = UtilityMedium.PV_FEED_IN,
+        unit = MeasurementUnit.KWH,
+    ),
     GAS_VOLUME(
         displayNameDe = "Gasvolumen",
         defaultObisCode = null,

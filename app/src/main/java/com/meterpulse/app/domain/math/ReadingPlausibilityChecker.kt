@@ -99,26 +99,48 @@ data class PlausibilityConfig(
     val rolloverHighThresholdRatio: BigDecimal = BigDecimal("0.80"),
     val rolloverLowThresholdRatio: BigDecimal = BigDecimal("0.20"),
     val minDailySpikeFloorElectricityKwh: BigDecimal = BigDecimal("5.0"),
+    val minDailySpikeFloorBalconySolarKwh: BigDecimal = BigDecimal("5.0"),
     val minDailySpikeFloorGasM3: BigDecimal = BigDecimal("2.0"),
     val minDailySpikeFloorHeatKwh: BigDecimal = BigDecimal("10.0"),
     val minDailySpikeFloorWaterM3: BigDecimal = BigDecimal("0.5"),
     val maxPlausibleDailyElectricityKwh: BigDecimal = BigDecimal("250.0"),
+    val maxPlausibleDailyBalconySolarKwh: BigDecimal = BigDecimal("30.0"),
     val maxPlausibleDailyGasM3: BigDecimal = BigDecimal("100.0"),
     val maxPlausibleDailyHeatKwh: BigDecimal = BigDecimal("400.0"),
     val maxPlausibleDailyWaterM3: BigDecimal = BigDecimal("20.0"),
+    /**
+     * Absolute excess kWh above expected interval usage required before a relative electricity
+     * spike triggers a warning (prevents false alarms from single EV charges while keeping hard
+     * daily limits and real typos protected).
+     */
+    val minExcessIntervalElectricityKwh: BigDecimal = BigDecimal("100.0"),
+    /**
+     * Absolute excess kWh above expected interval generation required before a relative balcony
+     * solar jump triggers a warning (prevents false alarms on sunny days after rainy weeks while
+     * [maxPlausibleDailyBalconySolarKwh] still catches typos immediately).
+     */
+    val minExcessIntervalBalconySolarKwh: BigDecimal = BigDecimal("20.0"),
 ) {
-    fun minDailySpikeFloorFor(role: RegisterRole): BigDecimal = when (role.medium) {
-        UtilityMedium.ELECTRICITY, UtilityMedium.PV_FEED_IN -> minDailySpikeFloorElectricityKwh
-        UtilityMedium.GAS -> minDailySpikeFloorGasM3
-        UtilityMedium.HEAT -> minDailySpikeFloorHeatKwh
-        UtilityMedium.WATER -> minDailySpikeFloorWaterM3
+    fun minDailySpikeFloorFor(role: RegisterRole): BigDecimal = when {
+        role == RegisterRole.SOLAR_GENERATION -> minDailySpikeFloorBalconySolarKwh
+        role.medium == UtilityMedium.ELECTRICITY || role.medium == UtilityMedium.PV_FEED_IN -> minDailySpikeFloorElectricityKwh
+        role.medium == UtilityMedium.GAS -> minDailySpikeFloorGasM3
+        role.medium == UtilityMedium.HEAT -> minDailySpikeFloorHeatKwh
+        else -> minDailySpikeFloorWaterM3
     }
 
-    fun maxPlausibleDailyRateFor(role: RegisterRole): BigDecimal = when (role.medium) {
-        UtilityMedium.ELECTRICITY, UtilityMedium.PV_FEED_IN -> maxPlausibleDailyElectricityKwh
-        UtilityMedium.GAS -> maxPlausibleDailyGasM3
-        UtilityMedium.HEAT -> maxPlausibleDailyHeatKwh
-        UtilityMedium.WATER -> maxPlausibleDailyWaterM3
+    fun maxPlausibleDailyRateFor(role: RegisterRole): BigDecimal = when {
+        role == RegisterRole.SOLAR_GENERATION -> maxPlausibleDailyBalconySolarKwh
+        role.medium == UtilityMedium.ELECTRICITY || role.medium == UtilityMedium.PV_FEED_IN -> maxPlausibleDailyElectricityKwh
+        role.medium == UtilityMedium.GAS -> maxPlausibleDailyGasM3
+        role.medium == UtilityMedium.HEAT -> maxPlausibleDailyHeatKwh
+        else -> maxPlausibleDailyWaterM3
+    }
+
+    fun minExcessIntervalFor(role: RegisterRole): BigDecimal? = when {
+        role == RegisterRole.SOLAR_GENERATION -> minExcessIntervalBalconySolarKwh
+        role.medium == UtilityMedium.ELECTRICITY -> minExcessIntervalElectricityKwh
+        else -> null
     }
 }
 
@@ -324,10 +346,18 @@ object ReadingPlausibilityChecker {
         val minFloor = config.minDailySpikeFloorFor(registerRole)
 
         val exceedsAbsolute = candidateDailyExact > maxAbsolute
+        val minExcess = config.minExcessIntervalFor(registerRole)
+        val exceedsExcessBuffer = if (minExcess != null && baselineDailyExact != null) {
+            val expectedInterval = baselineDailyExact.multiply(BigDecimal.valueOf(days))
+            delta.subtract(expectedInterval) > minExcess
+        } else {
+            true
+        }
         val exceedsRelative = baselineDailyExact != null &&
             baselineDailyExact > BigDecimal.ZERO &&
             candidateDailyExact > minFloor &&
-            candidateDailyExact > baselineDailyExact.multiply(config.spikeMultiplier)
+            candidateDailyExact > baselineDailyExact.multiply(config.spikeMultiplier) &&
+            exceedsExcessBuffer
 
         if (exceedsAbsolute || exceedsRelative) {
             val ratio = if (baselineDailyExact != null && baselineDailyExact > BigDecimal.ZERO) {

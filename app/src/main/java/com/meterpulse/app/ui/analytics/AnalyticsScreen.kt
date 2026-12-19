@@ -67,6 +67,7 @@ import com.meterpulse.app.domain.analytics.AnalyticsMetric
 import com.meterpulse.app.domain.analytics.AnalyticsScope
 import com.meterpulse.app.domain.analytics.AnalyticsSnapshot
 import com.meterpulse.app.domain.analytics.AnalyticsTimelineEvent
+import com.meterpulse.app.domain.math.SavingsRateSource
 import com.meterpulse.app.domain.model.MeasurementUnit
 import com.meterpulse.app.ui.common.GermanNumberFormat
 import com.meterpulse.app.ui.common.activeLocale
@@ -120,8 +121,52 @@ fun AnalyticsScreen(
                 AnalyticsMetricToggleRow(
                     effectiveMetric = snapshot.effectiveMetric,
                     isCostOnlyScope = snapshot.isCostOnlyScope,
+                    isBalconySolarScope = snapshot.isBalconySolarScope,
                     onSelectMetric = onSelectMetric,
                 )
+            }
+        }
+
+        if (
+            snapshot.isBalconySolarScope &&
+            snapshot.usesCurrencyPrimary &&
+            snapshot.hasChartData &&
+            snapshot.effectiveSavingsRateCtPerKwh != null &&
+            (snapshot.savingsRateSource == SavingsRateSource.AUTO_ELECTRICITY_RATE ||
+                snapshot.savingsRateSource == SavingsRateSource.CUSTOM_RATE)
+        ) {
+            item(key = "solar_rate_notice") {
+                val rateText = GermanNumberFormat.formatCtPerKwh(snapshot.effectiveSavingsRateCtPerKwh)
+                val bannerText = if (snapshot.savingsRateSource == SavingsRateSource.AUTO_ELECTRICITY_RATE) {
+                    stringResource(R.string.analytics_solar_auto_rate_banner, rateText)
+                } else {
+                    stringResource(R.string.analytics_solar_custom_rate_banner, rateText)
+                }
+                Surface(
+                    modifier = Modifier.fillMaxWidth(),
+                    shape = RoundedCornerShape(14.dp),
+                    color = MaterialTheme.colorScheme.surfaceContainer,
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+                        verticalAlignment = Alignment.Top,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.Info,
+                            contentDescription = null,
+                            tint = MeterPulseThemeTokens.semanticColors.pvFeedIn.accent,
+                            modifier = Modifier
+                                .padding(top = 2.dp)
+                                .size(18.dp),
+                        )
+                        Text(
+                            text = bannerText,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                }
             }
         }
 
@@ -140,6 +185,7 @@ fun AnalyticsScreen(
                     emptyState = snapshot.emptyState,
                     supplyPointName = snapshot.selectedSupplyPointName,
                     isCostOnlyScope = snapshot.isCostOnlyScope,
+                    isBalconySolarScope = snapshot.isBalconySolarScope,
                     granularity = snapshot.granularity,
                     onSelectGranularity = onSelectGranularity,
                     onCreateMeterClick = onCreateMeterClick,
@@ -250,6 +296,7 @@ private fun ScopeFilterChipRow(
 private fun AnalyticsMetricToggleRow(
     effectiveMetric: AnalyticsMetric,
     isCostOnlyScope: Boolean,
+    isBalconySolarScope: Boolean,
     onSelectMetric: (AnalyticsMetric) -> Unit,
 ) {
     SingleChoiceSegmentedButtonRow(
@@ -266,12 +313,17 @@ private fun AnalyticsMetricToggleRow(
                 ),
                 modifier = Modifier.defaultMinSize(minHeight = 48.dp),
                 label = {
+                    val labelResId = when {
+                        isBalconySolarScope && metric == AnalyticsMetric.CONSUMPTION ->
+                            R.string.analytics_metric_generation
+                        isBalconySolarScope && metric == AnalyticsMetric.COST ->
+                            R.string.analytics_metric_savings
+                        metric == AnalyticsMetric.CONSUMPTION && isCostOnlyScope ->
+                            R.string.analytics_metric_consumption_single
+                        else -> metric.labelRes()
+                    }
                     Text(
-                        text = if (metric == AnalyticsMetric.CONSUMPTION && isCostOnlyScope) {
-                            stringResource(R.string.analytics_metric_consumption_single)
-                        } else {
-                            stringResource(metric.labelRes())
-                        },
+                        text = stringResource(labelResId),
                         maxLines = 1,
                         softWrap = false,
                         overflow = TextOverflow.Ellipsis,
@@ -347,14 +399,17 @@ private fun AnalyticsKpiGrid(
                     if (delta != null) {
                         val isIncrease = delta > BigDecimal.ZERO
                         val isDecrease = delta < BigDecimal.ZERO
+                        val higherIsBetter = snapshot.isBalconySolarScope
+                        val isPositiveOutcome = if (higherIsBetter) isIncrease else isDecrease
+                        val isNegativeOutcome = if (higherIsBetter) isDecrease else isIncrease
                         val badgeColor = when {
-                            isDecrease -> semantic.balanceCredit
-                            isIncrease -> semantic.balanceDeficit
+                            isPositiveOutcome -> semantic.balanceCredit
+                            isNegativeOutcome -> semantic.balanceDeficit
                             else -> MaterialTheme.colorScheme.onSurfaceVariant
                         }
                         val badgeContainer = when {
-                            isDecrease -> semantic.balanceCreditContainer
-                            isIncrease -> semantic.balanceDeficitContainer
+                            isPositiveOutcome -> semantic.balanceCreditContainer
+                            isNegativeOutcome -> semantic.balanceDeficitContainer
                             else -> MaterialTheme.colorScheme.surfaceContainer
                         }
                         Surface(
@@ -755,6 +810,8 @@ private fun AnalyticsTimelineEventsCard(
         Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
             events.forEachIndexed { index, event ->
                 val (icon, tint) = eventVisual(event)
+                val eventTitle = localizedEventTitle(event)
+                val eventDetail = localizedEventDetail(event)
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.spacedBy(10.dp),
@@ -766,7 +823,7 @@ private fun AnalyticsTimelineEventsCard(
                     ) {
                         Icon(
                             imageVector = icon,
-                            contentDescription = event.title,
+                            contentDescription = eventTitle,
                             tint = tint,
                             modifier = Modifier
                                 .padding(8.dp)
@@ -783,7 +840,7 @@ private fun AnalyticsTimelineEventsCard(
                             verticalAlignment = Alignment.CenterVertically,
                         ) {
                             Text(
-                                text = event.title,
+                                text = eventTitle,
                                 style = MaterialTheme.typography.labelLarge,
                                 color = MaterialTheme.colorScheme.onSurface,
                                 maxLines = 1,
@@ -797,7 +854,7 @@ private fun AnalyticsTimelineEventsCard(
                             )
                         }
                         Text(
-                            text = event.detail,
+                            text = eventDetail,
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
@@ -808,6 +865,34 @@ private fun AnalyticsTimelineEventsCard(
                 }
             }
         }
+    }
+}
+
+@Composable
+private fun localizedEventTitle(event: AnalyticsTimelineEvent): String = when (event) {
+    is AnalyticsTimelineEvent.ReadingNote ->
+        stringResource(R.string.analytics_event_note_title, event.meterName)
+    is AnalyticsTimelineEvent.MeterReplacementEvent ->
+        stringResource(R.string.analytics_event_replacement_title)
+    is AnalyticsTimelineEvent.TariffChangeEvent ->
+        stringResource(R.string.analytics_event_tariff_start_title, event.providerName)
+}
+
+@Composable
+private fun localizedEventDetail(event: AnalyticsTimelineEvent): String = when (event) {
+    is AnalyticsTimelineEvent.ReadingNote -> event.note
+    is AnalyticsTimelineEvent.MeterReplacementEvent -> {
+        val oldName = event.oldMeterName ?: stringResource(R.string.analytics_event_old_meter_fallback)
+        val newName = event.newMeterName ?: stringResource(R.string.analytics_event_new_meter_fallback)
+        if (!event.note.isNullOrBlank()) {
+            "$oldName → $newName · ${event.note}"
+        } else {
+            "$oldName → $newName"
+        }
+    }
+    is AnalyticsTimelineEvent.TariffChangeEvent -> {
+        val spName = event.supplyPointName ?: stringResource(R.string.analytics_event_supply_point_fallback)
+        "$spName (${event.tariffName})"
     }
 }
 
@@ -824,6 +909,7 @@ private fun AnalyticsEmptyStateCard(
     emptyState: AnalyticsEmptyState,
     supplyPointName: String?,
     isCostOnlyScope: Boolean,
+    isBalconySolarScope: Boolean,
     granularity: AnalyticsGranularity,
     onSelectGranularity: (AnalyticsGranularity) -> Unit,
     onCreateMeterClick: () -> Unit,
@@ -875,7 +961,11 @@ private fun AnalyticsEmptyStateCard(
                     when (emptyState) {
                         AnalyticsEmptyState.NO_METERS -> R.string.analytics_empty_no_meters_title
                         AnalyticsEmptyState.INSUFFICIENT_READINGS -> R.string.analytics_empty_readings_title
-                        AnalyticsEmptyState.NO_CONTRACTS_FOR_COSTS -> R.string.analytics_empty_no_contracts_title
+                        AnalyticsEmptyState.NO_CONTRACTS_FOR_COSTS -> if (isBalconySolarScope) {
+                            R.string.analytics_solar_empty_savings_title
+                        } else {
+                            R.string.analytics_empty_no_contracts_title
+                        }
                         AnalyticsEmptyState.INCOMPLETE_TARIFF -> R.string.analytics_empty_tariff_title
                     },
                 ),
@@ -893,10 +983,10 @@ private fun AnalyticsEmptyStateCard(
                     stringResource(R.string.analytics_empty_readings_body, resolvedName)
 
                 AnalyticsEmptyState.NO_CONTRACTS_FOR_COSTS ->
-                    if (isCostOnlyScope) {
-                        stringResource(R.string.analytics_empty_all_costs_body)
-                    } else {
-                        stringResource(R.string.analytics_empty_single_cost_body, resolvedName)
+                    when {
+                        isBalconySolarScope -> stringResource(R.string.analytics_solar_empty_savings_body, resolvedName)
+                        isCostOnlyScope -> stringResource(R.string.analytics_empty_all_costs_body)
+                        else -> stringResource(R.string.analytics_empty_single_cost_body, resolvedName)
                     }
 
                 AnalyticsEmptyState.INCOMPLETE_TARIFF ->
@@ -976,7 +1066,13 @@ private fun AnalyticsEmptyStateCard(
                             .defaultMinSize(minHeight = 48.dp),
                     ) {
                         Text(
-                            text = stringResource(R.string.analytics_switch_to_consumption),
+                            text = stringResource(
+                                if (isBalconySolarScope) {
+                                    R.string.analytics_switch_to_generation
+                                } else {
+                                    R.string.analytics_switch_to_consumption
+                                },
+                            ),
                             maxLines = 1,
                         )
                     }

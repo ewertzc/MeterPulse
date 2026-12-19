@@ -68,7 +68,7 @@ object BuildProviderReportChecklistUseCase {
         val contractsBySupplyPoint = allContracts.groupBy { it.contract.supplyPointId }
 
         val activeMeters = allMeters
-            .filter { it.meter.isActive }
+            .filter { it.meter.isActive && !it.meter.meterType.isBalconySolar }
             .sortedWith(
                 compareBy<MeterWithRegisters>(
                     { it.meter.meterType.primaryMedium.ordinal },

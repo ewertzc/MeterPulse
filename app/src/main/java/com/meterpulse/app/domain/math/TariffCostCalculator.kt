@@ -196,6 +196,21 @@ object TariffCostCalculator {
             null
         }
 
+        if (meterType == MeterType.BALCONY_SOLAR) {
+            return buildNoCostResult(
+                range = range,
+                meterType = meterType,
+                nativeUnit = nativeUnit,
+                status = CostCalculationStatus.NO_TARIFF_DATA,
+                rawConsumptionByRole = rawConsumptionByRole,
+                totalRawConsumption = totalRawConsumption,
+                coveredConsumptionDays = coveredConsumptionDays,
+                dailyAverageRaw = dailyAverageRaw,
+                coveredTariffDays = 0L,
+                uncoveredTariffDays = range.dayCount,
+            )
+        }
+
         val (resolvedPeriods, overlaps) = resolveAndValidatePeriods(contracts)
         if (overlaps.isNotEmpty()) {
             return buildNoCostResult(
@@ -307,6 +322,8 @@ object TariffCostCalculator {
                         missingTariffRate = true
                     }
                 }
+
+                MeterType.BALCONY_SOLAR -> Unit
 
                 MeterType.ELECTRICITY_DUAL_HT_NT -> {
                     val htExact = exactForRoles(sliceStats, RegisterRole.HIGH_TARIFF_HT)
@@ -668,6 +685,9 @@ object TariffCostCalculator {
 
         MeterType.PV_FEED_IN_ONLY ->
             exactForRoles(statsByRole, RegisterRole.PV_FEED_IN)
+
+        MeterType.BALCONY_SOLAR ->
+            exactForRoles(statsByRole, RegisterRole.SOLAR_GENERATION)
 
         MeterType.GAS ->
             exactForRoles(statsByRole, RegisterRole.GAS_VOLUME)

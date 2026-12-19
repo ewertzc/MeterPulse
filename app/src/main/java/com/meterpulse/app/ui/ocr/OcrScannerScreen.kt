@@ -26,6 +26,7 @@ import androidx.camera.core.ImageProxy
 import androidx.camera.core.Preview
 import androidx.camera.core.SurfaceOrientedMeteringPointFactory
 import androidx.camera.core.SurfaceRequest
+import androidx.camera.core.UseCase
 import androidx.camera.core.UseCaseGroup
 import androidx.camera.core.ViewPort
 import androidx.camera.core.resolutionselector.ResolutionSelector
@@ -56,6 +57,7 @@ import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
@@ -64,12 +66,15 @@ import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.BugReport
 import androidx.compose.material.icons.rounded.CameraAlt
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.Edit
 import androidx.compose.material.icons.rounded.FlashOff
 import androidx.compose.material.icons.rounded.FlashOn
 import androidx.compose.material.icons.rounded.PauseCircle
@@ -91,6 +96,8 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.IconButtonDefaults
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Slider
 import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Surface
@@ -110,6 +117,8 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
@@ -131,6 +140,8 @@ import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.IntOffset
@@ -154,6 +165,7 @@ import com.meterpulse.app.domain.ocr.OcrStabilityState
 import com.meterpulse.app.ui.common.GermanNumberFormat
 import com.meterpulse.app.ui.theme.MeterPulseThemeTokens
 import com.meterpulse.app.ui.theme.withTabularNumerals
+import java.util.Locale
 import java.util.concurrent.ExecutorService
 import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
@@ -472,6 +484,7 @@ private fun OcrLiveCameraContent(
     var boundCamera by remember { mutableStateOf<Camera?>(null) }
     var boundImageCapture by remember { mutableStateOf<ImageCapture?>(null) }
     var boundProvider by remember { mutableStateOf<ProcessCameraProvider?>(null) }
+    var boundUseCases by remember { mutableStateOf<List<UseCase>>(emptyList()) }
     var viewfinderSize by remember { mutableStateOf(IntSize.Zero) }
     var focusTapOffset by remember { mutableStateOf<Offset?>(null) }
 
@@ -581,12 +594,17 @@ private fun OcrLiveCameraContent(
                 .setViewPort(viewPort)
                 .build()
 
-            provider.unbindAll()
+            if (boundUseCases.isNotEmpty()) {
+                runCatching { provider.unbind(*boundUseCases.toTypedArray()) }
+                boundUseCases = emptyList()
+            }
+            val ownUseCases = listOf<UseCase>(preview, imageAnalysis, imageCapture)
             val camera = provider.bindToLifecycle(
                 lifecycleOwner,
                 CameraSelector.DEFAULT_BACK_CAMERA,
                 useCaseGroup,
             )
+            boundUseCases = ownUseCases
             boundCamera = camera
             boundImageCapture = imageCapture
 
@@ -601,7 +619,8 @@ private fun OcrLiveCameraContent(
         }
     }
 
-    // Release CameraX binding and torch on dispose (analyzer & executor lifecycle owned by parent).
+    // Release strictly this screen's own CameraX UseCases and torch on dispose
+    // (never global unbindAll() so transitions between camera screens never race).
     DisposableEffect(Unit) {
         onDispose {
             boundCamera?.let { cam ->
@@ -609,7 +628,13 @@ private fun OcrLiveCameraContent(
                     runCatching { cam.cameraControl.enableTorch(false) }
                 }
             }
-            runCatching { boundProvider?.unbindAll() }
+            val own = boundUseCases
+            if (own.isNotEmpty()) {
+                runCatching { boundProvider?.unbind(*own.toTypedArray()) }
+                boundUseCases = emptyList()
+            }
+            boundCamera = null
+            boundImageCapture = null
         }
     }
 
@@ -963,7 +988,8 @@ private fun OcrLiveCameraContent(
         Surface(
             modifier = Modifier
                 .fillMaxWidth()
-                .align(Alignment.BottomCenter),
+                .align(Alignment.BottomCenter)
+                .imePadding(),
             shape = RoundedCornerShape(topStart = 24.dp, topEnd = 24.dp),
             color = Color(0xEE0D1015),
         ) {
@@ -997,11 +1023,19 @@ private fun OcrLiveCameraContent(
                     )
                 }
 
-                // Detected Reading Card + Status + Candidate Chips
+                // Detected Reading Card + Status + Inline Edit + Candidate Chips
                 DetectedReadingCard(
                     uiState = uiState,
                     activeAccent = activeAccent,
                     onSelectCandidate = viewModel::selectCandidate,
+                    onStartManualEdit = { viewModel.startManualEdit(Locale.getDefault()) },
+                    onManualEditChange = viewModel::updateManualEditText,
+                    onCancelManualEdit = viewModel::cancelManualEdit,
+                    onSubmitManualEdit = {
+                        if (uiState.canApply) {
+                            onApply()
+                        }
+                    },
                 )
 
                 // Optional Proof Photo Switch (Default ON, 1-Tap Toggle)
@@ -1420,9 +1454,20 @@ private fun DetectedReadingCard(
     uiState: OcrScannerUiState,
     activeAccent: Color,
     onSelectCandidate: (OcrReadingCandidate) -> Unit,
+    onStartManualEdit: () -> Unit,
+    onManualEditChange: (String) -> Unit,
+    onCancelManualEdit: () -> Unit,
+    onSubmitManualEdit: () -> Unit,
 ) {
     val activeRegister = uiState.activeRegister
     val candidate = uiState.selectedCandidate
+    val focusRequester = remember { FocusRequester() }
+
+    LaunchedEffect(uiState.isEditingManualValue) {
+        if (uiState.isEditingManualValue) {
+            runCatching { focusRequester.requestFocus() }
+        }
+    }
 
     Surface(
         shape = RoundedCornerShape(16.dp),
@@ -1488,47 +1533,176 @@ private fun DetectedReadingCard(
                     )
                 }
 
-                if (candidate != null && !uiState.isAnalyzingStill) {
-                    PlausibilityStatusPill(status = candidate.plausibilityStatus)
+                val pillStatus = if (uiState.isEditingManualValue) {
+                    uiState.manualEditStatus
+                } else {
+                    candidate?.plausibilityStatus
+                }
+                if (pillStatus != null && !uiState.isAnalyzingStill) {
+                    PlausibilityStatusPill(status = pillStatus)
                 }
             }
 
-            if (candidate != null && activeRegister != null) {
+            if (uiState.isEditingManualValue && activeRegister != null) {
                 Row(
                     modifier = Modifier.fillMaxWidth(),
-                    verticalAlignment = Alignment.Bottom,
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    OutlinedTextField(
+                        value = uiState.manualEditText,
+                        onValueChange = onManualEditChange,
+                        singleLine = true,
+                        placeholder = {
+                            Text(
+                                text = stringResource(R.string.ocr_edit_value_placeholder),
+                                color = Color.White.copy(alpha = 0.45f),
+                            )
+                        },
+                        suffix = {
+                            Text(
+                                text = activeRegister.unit.symbol,
+                                style = MaterialTheme.typography.titleMedium,
+                                color = Color.White.copy(alpha = 0.75f),
+                            )
+                        },
+                        textStyle = MaterialTheme.typography.headlineSmall.withTabularNumerals().copy(
+                            color = Color.White,
+                            fontWeight = FontWeight.SemiBold,
+                        ),
+                        keyboardOptions = KeyboardOptions(
+                            keyboardType = KeyboardType.Decimal,
+                            imeAction = ImeAction.Done,
+                        ),
+                        keyboardActions = KeyboardActions(
+                            onDone = { onSubmitManualEdit() },
+                        ),
+                        shape = RoundedCornerShape(12.dp),
+                        colors = OutlinedTextFieldDefaults.colors(
+                            focusedBorderColor = activeAccent,
+                            unfocusedBorderColor = Color.White.copy(alpha = 0.35f),
+                            focusedContainerColor = Color.Black.copy(alpha = 0.45f),
+                            unfocusedContainerColor = Color.Black.copy(alpha = 0.35f),
+                            cursorColor = activeAccent,
+                            focusedTextColor = Color.White,
+                            unfocusedTextColor = Color.White,
+                        ),
+                        modifier = Modifier
+                            .weight(1f)
+                            .focusRequester(focusRequester),
+                    )
+                    IconButton(
+                        onClick = onCancelManualEdit,
+                        colors = IconButtonDefaults.iconButtonColors(
+                            containerColor = Color.White.copy(alpha = 0.12f),
+                            contentColor = Color.White,
+                        ),
+                        modifier = Modifier.defaultMinSize(minWidth = 48.dp, minHeight = 48.dp),
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.Close,
+                            contentDescription = stringResource(R.string.ocr_edit_cancel_cd),
+                        )
+                    }
+                }
+            } else if (candidate != null && activeRegister != null) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.SpaceBetween,
                 ) {
-                    Text(
-                        text = GermanNumberFormat.formatReading(candidate.value, activeRegister.unit),
-                        style = MaterialTheme.typography.headlineMedium.withTabularNumerals(),
-                        fontWeight = FontWeight.SemiBold,
-                        color = Color.White,
-                    )
-                    if (candidate.matchedObisCode != null) {
-                        Surface(
-                            shape = RoundedCornerShape(8.dp),
-                            color = Color.White.copy(alpha = 0.14f),
+                    Row(
+                        modifier = Modifier.weight(1f),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        Text(
+                            text = GermanNumberFormat.formatReading(candidate.value, activeRegister.unit),
+                            style = MaterialTheme.typography.headlineMedium.withTabularNumerals(),
+                            fontWeight = FontWeight.SemiBold,
+                            color = Color.White,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                        if (candidate.matchedObisCode != null) {
+                            Surface(
+                                shape = RoundedCornerShape(8.dp),
+                                color = Color.White.copy(alpha = 0.14f),
+                            ) {
+                                Text(
+                                    text = stringResource(R.string.ocr_obis_detected, candidate.matchedObisCode),
+                                    style = MaterialTheme.typography.labelSmall.withTabularNumerals(),
+                                    color = Color.White.copy(alpha = 0.88f),
+                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
+                                )
+                            }
+                        }
+                    }
+                    if (uiState.isFrozen && !uiState.isAnalyzingStill) {
+                        val emphasizeEdit = candidate.plausibilityStatus == OcrPlausibilityStatus.WARNING ||
+                            candidate.plausibilityStatus == OcrPlausibilityStatus.IMPLAUSIBLE
+                        IconButton(
+                            onClick = onStartManualEdit,
+                            colors = IconButtonDefaults.iconButtonColors(
+                                containerColor = if (emphasizeEdit) {
+                                    activeAccent.copy(alpha = 0.24f)
+                                } else {
+                                    Color.White.copy(alpha = 0.12f)
+                                },
+                                contentColor = if (emphasizeEdit) activeAccent else Color.White,
+                            ),
+                            modifier = Modifier.defaultMinSize(minWidth = 48.dp, minHeight = 48.dp),
                         ) {
-                            Text(
-                                text = stringResource(R.string.ocr_obis_detected, candidate.matchedObisCode),
-                                style = MaterialTheme.typography.labelSmall.withTabularNumerals(),
-                                color = Color.White.copy(alpha = 0.88f),
-                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
+                            Icon(
+                                imageVector = Icons.Rounded.Edit,
+                                contentDescription = stringResource(R.string.ocr_edit_value_cd),
+                                modifier = Modifier.size(20.dp),
                             )
                         }
                     }
                 }
             } else if (!uiState.isAnalyzingStill && (uiState.isFrozen || uiState.scanMode == OcrScanMode.LIVE)) {
-                Text(
-                    text = if (uiState.isFrozen) {
-                        stringResource(R.string.ocr_status_photo_no_match)
-                    } else {
-                        stringResource(R.string.ocr_status_no_match)
-                    },
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = Color.White.copy(alpha = 0.65f),
-                )
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                ) {
+                    Text(
+                        text = if (uiState.isFrozen) {
+                            stringResource(R.string.ocr_status_photo_no_match)
+                        } else {
+                            stringResource(R.string.ocr_status_no_match)
+                        },
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = Color.White.copy(alpha = 0.65f),
+                        modifier = Modifier.weight(1f),
+                    )
+                    if (uiState.isFrozen && activeRegister != null) {
+                        Spacer(modifier = Modifier.size(8.dp))
+                        FilledTonalButton(
+                            onClick = onStartManualEdit,
+                            shape = RoundedCornerShape(12.dp),
+                            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
+                            colors = ButtonDefaults.filledTonalButtonColors(
+                                containerColor = activeAccent.copy(alpha = 0.22f),
+                                contentColor = activeAccent,
+                            ),
+                            modifier = Modifier.defaultMinSize(minHeight = 48.dp),
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.Edit,
+                                contentDescription = null,
+                                modifier = Modifier.size(16.dp),
+                            )
+                            Spacer(modifier = Modifier.size(6.dp))
+                            Text(
+                                text = stringResource(R.string.ocr_enter_value_action),
+                                style = MaterialTheme.typography.labelLarge,
+                                maxLines = 1,
+                            )
+                        }
+                    }
+                }
             }
 
             // Alternative candidates selector (1-tap selection when parser found >1 value)
@@ -1538,7 +1712,7 @@ private fun DetectedReadingCard(
                     verticalArrangement = Arrangement.spacedBy(6.dp),
                 ) {
                     uiState.alternativeCandidates.take(4).forEach { alt ->
-                        val isChosen = candidate?.canonicalKey == alt.canonicalKey
+                        val isChosen = !uiState.isEditingManualValue && candidate?.canonicalKey == alt.canonicalKey
                         FilterChip(
                             selected = isChosen,
                             onClick = { onSelectCandidate(alt) },

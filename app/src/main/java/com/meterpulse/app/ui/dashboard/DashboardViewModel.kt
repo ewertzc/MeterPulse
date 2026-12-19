@@ -25,6 +25,8 @@ import com.meterpulse.app.domain.usecase.AggregatedPrepaymentSummary
 import com.meterpulse.app.domain.usecase.ArchivedMeterSummary
 import com.meterpulse.app.domain.usecase.BuildDashboardSnapshotUseCase
 import com.meterpulse.app.domain.usecase.DashboardSnapshot
+import com.meterpulse.app.domain.usecase.MeterRoundQueue
+import com.meterpulse.app.domain.usecase.MeterRoundSession
 import com.meterpulse.app.ui.common.GermanNumberFormat
 import com.meterpulse.app.ui.ocr.OcrScanTransferResult
 import dagger.hilt.android.lifecycle.HiltViewModel
@@ -104,6 +106,21 @@ data class MeterFormSheetState(
         get() = editingMeterId != null
 }
 
+data class MeterRoundState(
+    val session: MeterRoundSession,
+    val currentDraft: QuickReadingSheetState? = null,
+    val isCurrentAlreadyReadToday: Boolean = false,
+) {
+    val currentMeterId: Long?
+        get() = session.currentEntry?.meterId
+
+    val isCompleted: Boolean
+        get() = session.isCompleted
+
+    val isLastStep: Boolean
+        get() = session.totalCount > 0 && session.currentIndex == session.totalCount - 1
+}
+
 data class DashboardUiState(
     val isLoading: Boolean = true,
     val snapshot: DashboardSnapshot = DashboardSnapshot(
@@ -123,6 +140,7 @@ data class DashboardUiState(
     val ampelExpanded: Boolean = false,
     val archivedExpanded: Boolean = false,
     val quickReadingSheet: QuickReadingSheetState? = null,
+    val meterRound: MeterRoundState? = null,
     val meterFormSheet: MeterFormSheetState? = null,
     val pendingDeleteArchivedMeter: ArchivedMeterSummary? = null,
 )
@@ -142,6 +160,7 @@ private data class DashboardOverlayState(
     val ampelExpanded: Boolean = false,
     val archivedExpanded: Boolean = false,
     val quickReadingSheet: QuickReadingSheetState? = null,
+    val meterRound: MeterRoundState? = null,
     val meterFormSheet: MeterFormSheetState? = null,
     val pendingDeleteArchivedMeter: ArchivedMeterSummary? = null,
 )
@@ -192,6 +211,7 @@ class DashboardViewModel @Inject constructor(
             ampelExpanded = overlay.ampelExpanded,
             archivedExpanded = overlay.archivedExpanded,
             quickReadingSheet = overlay.quickReadingSheet,
+            meterRound = overlay.meterRound,
             meterFormSheet = overlay.meterFormSheet,
             pendingDeleteArchivedMeter = overlay.pendingDeleteArchivedMeter,
         )
@@ -321,51 +341,96 @@ class DashboardViewModel @Inject constructor(
         val targetMeter = raw.allMeters.firstOrNull { it.meter.id == result.meterId && it.meter.isActive }
             ?: return
 
-        var replacedPhotoPath: String? = null
+        var photoToDiscard: String? = null
         overlayState.update { overlay ->
+            val activeRound = overlay.meterRound
+            val matchesActiveRoundStep = activeRound != null &&
+                !activeRound.isCompleted &&
+                activeRound.currentMeterId == result.meterId
+
+            // OCR scans launched from MeterRound MUST NEVER fall through and open QuickReadingBottomSheet
+            if (result.forMeterRound) {
+                if (!matchesActiveRoundStep) {
+                    photoToDiscard = result.pendingPhotoPath
+                    return@update overlay
+                }
+                val baseDraft = activeRound.currentDraft ?: buildQuickReadingSheetState(
+                    meterWithRegisters = targetMeter,
+                    allReadings = raw.allReadings,
+                    readingDate = timeProvider.today(),
+                )
+                val (updatedDraft, stalePhoto) = applyOcrToDraft(baseDraft, result, raw.allReadings)
+                photoToDiscard = stalePhoto
+                return@update overlay.copy(
+                    meterRound = activeRound.copy(currentDraft = updatedDraft),
+                )
+            }
+
+            if (matchesActiveRoundStep) {
+                val baseDraft = activeRound.currentDraft ?: buildQuickReadingSheetState(
+                    meterWithRegisters = targetMeter,
+                    allReadings = raw.allReadings,
+                    readingDate = timeProvider.today(),
+                )
+                val (updatedDraft, stalePhoto) = applyOcrToDraft(baseDraft, result, raw.allReadings)
+                photoToDiscard = stalePhoto
+                return@update overlay.copy(
+                    meterRound = activeRound.copy(currentDraft = updatedDraft),
+                )
+            }
+
             val baseSheet = overlay.quickReadingSheet?.takeIf { it.selectedMeterId == result.meterId }
                 ?: buildQuickReadingSheetState(
                     meterWithRegisters = targetMeter,
                     allReadings = raw.allReadings,
                     readingDate = timeProvider.today(),
                 )
+            val (updatedSheet, stalePhoto) = applyOcrToDraft(baseSheet, result, raw.allReadings)
+            photoToDiscard = stalePhoto
 
-            val updatedInputs = baseSheet.registerInputs.map { input ->
-                val scannedText = result.valuesByRegisterId[input.registerId]
-                if (scannedText != null) {
-                    evaluateRegisterInput(
-                        input = input.copy(
-                            valueText = scannedText,
-                            isOcrPrefilled = true,
-                        ),
-                        readingDate = baseSheet.readingDate,
-                        allReadings = raw.allReadings,
-                    )
-                } else {
-                    input
-                }
-            }
-
-            val nextPhotoPath = result.pendingPhotoPath ?: baseSheet.pendingPhotoPath
-            if (result.pendingPhotoPath != null &&
-                baseSheet.pendingPhotoPath != null &&
-                baseSheet.pendingPhotoPath != result.pendingPhotoPath
-            ) {
-                replacedPhotoPath = baseSheet.pendingPhotoPath
-            }
-
-            overlay.copy(
-                quickReadingSheet = baseSheet.copy(
-                    registerInputs = updatedInputs,
-                    pendingPhotoPath = nextPhotoPath,
-                    formError = null,
-                ),
-            )
+            overlay.copy(quickReadingSheet = updatedSheet)
         }
 
-        replacedPhotoPath?.let { stale ->
+        photoToDiscard?.let { stale ->
             viewModelScope.launch { readingPhotoStore.discardPendingPhoto(stale) }
         }
+    }
+
+    private fun applyOcrToDraft(
+        baseDraft: QuickReadingSheetState,
+        result: OcrScanTransferResult,
+        allReadings: List<Reading>,
+    ): Pair<QuickReadingSheetState, String?> {
+        val updatedInputs = baseDraft.registerInputs.map { input ->
+            val scannedText = result.valuesByRegisterId[input.registerId]
+            if (scannedText != null) {
+                evaluateRegisterInput(
+                    input = input.copy(
+                        valueText = scannedText,
+                        isOcrPrefilled = true,
+                    ),
+                    readingDate = baseDraft.readingDate,
+                    allReadings = allReadings,
+                )
+            } else {
+                input
+            }
+        }
+        val nextPhotoPath = result.pendingPhotoPath ?: baseDraft.pendingPhotoPath
+        val stalePhoto = if (
+            result.pendingPhotoPath != null &&
+            baseDraft.pendingPhotoPath != null &&
+            baseDraft.pendingPhotoPath != result.pendingPhotoPath
+        ) {
+            baseDraft.pendingPhotoPath
+        } else {
+            null
+        }
+        return baseDraft.copy(
+            registerInputs = updatedInputs,
+            pendingPhotoPath = nextPhotoPath,
+            formError = null,
+        ) to stalePhoto
     }
 
     fun removeQuickReadingPhoto() {
@@ -589,6 +654,354 @@ class DashboardViewModel @Inject constructor(
                     )
                 }
             }
+        }
+    }
+
+    // ---- Guided Multi-Meter Reading Round ("Keller-Runde") ----
+
+    fun startMeterRound(): Boolean {
+        val raw = latestRawData.value
+        val session = MeterRoundQueue.buildSession(raw.allMeters)
+        val stalePhoto = overlayState.value.meterRound?.currentDraft?.pendingPhotoPath
+        if (stalePhoto != null) {
+            viewModelScope.launch { readingPhotoStore.discardPendingPhoto(stalePhoto) }
+        }
+
+        if (session.totalCount < MeterRoundQueue.MIN_METERS_FOR_ROUND) {
+            overlayState.update { it.copy(meterRound = null) }
+            return false
+        }
+
+        val today = timeProvider.today()
+        val roundState = buildMeterRoundStateForSession(
+            session = session,
+            raw = raw,
+            readingDate = today,
+            today = today,
+        )
+        overlayState.update {
+            it.copy(
+                quickReadingSheet = null,
+                meterRound = roundState,
+            )
+        }
+        return true
+    }
+
+    fun closeMeterRound() {
+        val pendingPhoto = overlayState.value.meterRound?.currentDraft?.pendingPhotoPath
+        overlayState.update { it.copy(meterRound = null) }
+        if (pendingPhoto != null) {
+            viewModelScope.launch { readingPhotoStore.discardPendingPhoto(pendingPhoto) }
+        }
+    }
+
+    fun skipCurrentMeterInRound() {
+        val currentRound = overlayState.value.meterRound ?: return
+        if (currentRound.isCompleted) return
+        val stalePhoto = currentRound.currentDraft?.pendingPhotoPath
+        val nextSession = currentRound.session.markCurrentSkipped()
+        val preservedDate = currentRound.currentDraft?.readingDate ?: timeProvider.today()
+        val nextState = buildMeterRoundStateForSession(
+            session = nextSession,
+            raw = latestRawData.value,
+            readingDate = preservedDate,
+            today = timeProvider.today(),
+        )
+        overlayState.update { it.copy(meterRound = nextState) }
+        if (stalePhoto != null) {
+            viewModelScope.launch { readingPhotoStore.discardPendingPhoto(stalePhoto) }
+        }
+    }
+
+    fun updateMeterRoundDate(date: LocalDate) {
+        val raw = latestRawData.value
+        overlayState.update { overlay ->
+            val round = overlay.meterRound ?: return@update overlay
+            val draft = round.currentDraft ?: return@update overlay
+            val updatedInputs = draft.registerInputs.map { input ->
+                evaluateRegisterInput(input = input, readingDate = date, allReadings = raw.allReadings)
+            }
+            overlay.copy(
+                meterRound = round.copy(
+                    currentDraft = draft.copy(
+                        readingDate = date,
+                        registerInputs = updatedInputs,
+                        formError = null,
+                    ),
+                ),
+            )
+        }
+    }
+
+    fun updateMeterRoundValue(registerId: Long, rawValue: String) {
+        val raw = latestRawData.value
+        overlayState.update { overlay ->
+            val round = overlay.meterRound ?: return@update overlay
+            val draft = round.currentDraft ?: return@update overlay
+            val updatedInputs = draft.registerInputs.map { input ->
+                if (input.registerId == registerId) {
+                    evaluateRegisterInput(
+                        input = input.copy(
+                            valueText = rawValue,
+                            isOcrPrefilled = false,
+                        ),
+                        readingDate = draft.readingDate,
+                        allReadings = raw.allReadings,
+                    )
+                } else {
+                    input
+                }
+            }
+            overlay.copy(
+                meterRound = round.copy(
+                    currentDraft = draft.copy(
+                        registerInputs = updatedInputs,
+                        formError = null,
+                    ),
+                ),
+            )
+        }
+    }
+
+    fun toggleMeterRoundRollover(registerId: Long, isRollover: Boolean) {
+        val raw = latestRawData.value
+        overlayState.update { overlay ->
+            val round = overlay.meterRound ?: return@update overlay
+            val draft = round.currentDraft ?: return@update overlay
+            val updatedInputs = draft.registerInputs.map { input ->
+                if (input.registerId == registerId) {
+                    evaluateRegisterInput(
+                        input = input.copy(isRollover = isRollover),
+                        readingDate = draft.readingDate,
+                        allReadings = raw.allReadings,
+                    )
+                } else {
+                    input
+                }
+            }
+            overlay.copy(
+                meterRound = round.copy(
+                    currentDraft = draft.copy(
+                        registerInputs = updatedInputs,
+                        formError = null,
+                    ),
+                ),
+            )
+        }
+    }
+
+    fun updateMeterRoundNote(note: String) {
+        overlayState.update { overlay ->
+            val round = overlay.meterRound ?: return@update overlay
+            val draft = round.currentDraft ?: return@update overlay
+            overlay.copy(meterRound = round.copy(currentDraft = draft.copy(note = note)))
+        }
+    }
+
+    fun removeMeterRoundPhoto() {
+        val pendingPhoto = overlayState.value.meterRound?.currentDraft?.pendingPhotoPath ?: return
+        overlayState.update { overlay ->
+            val round = overlay.meterRound ?: return@update overlay
+            val draft = round.currentDraft ?: return@update overlay
+            overlay.copy(meterRound = round.copy(currentDraft = draft.copy(pendingPhotoPath = null)))
+        }
+        viewModelScope.launch { readingPhotoStore.discardPendingPhoto(pendingPhoto) }
+    }
+
+    fun dismissMeterRoundOutlierDialog() {
+        overlayState.update { overlay ->
+            val round = overlay.meterRound ?: return@update overlay
+            val draft = round.currentDraft ?: return@update overlay
+            overlay.copy(meterRound = round.copy(currentDraft = draft.copy(pendingOutliers = emptyList())))
+        }
+    }
+
+    fun confirmMeterRoundSaveDespiteOutlier() {
+        saveCurrentMeterInRound(ignoreOutlierWarning = true)
+    }
+
+    fun saveCurrentMeterInRound(ignoreOutlierWarning: Boolean = false) {
+        val round = overlayState.value.meterRound ?: return
+        val current = round.currentDraft ?: return
+        if (round.isCompleted || current.isSaving) return
+
+        if (!current.canSave) {
+            overlayState.update { overlay ->
+                val active = overlay.meterRound ?: return@update overlay
+                overlay.copy(
+                    meterRound = active.copy(
+                        currentDraft = current.copy(
+                            formError = "Bitte mindestens einen gültigen Zählerstand eingeben.",
+                        ),
+                    ),
+                )
+            }
+            return
+        }
+
+        val filledInputs = current.registerInputs.filter { it.valueText.isNotBlank() }
+        if (filledInputs.isEmpty()) return
+
+        if (!ignoreOutlierWarning) {
+            val detectedOutliers = detectOutliersForDraft(current, filledInputs, latestRawData.value)
+            if (detectedOutliers.isNotEmpty()) {
+                overlayState.update { overlay ->
+                    val active = overlay.meterRound ?: return@update overlay
+                    overlay.copy(
+                        meterRound = active.copy(
+                            currentDraft = current.copy(pendingOutliers = detectedOutliers),
+                        ),
+                    )
+                }
+                return
+            }
+        }
+
+        overlayState.update { overlay ->
+            val active = overlay.meterRound ?: return@update overlay
+            overlay.copy(
+                meterRound = active.copy(
+                    currentDraft = current.copy(
+                        isSaving = true,
+                        formError = null,
+                        pendingOutliers = emptyList(),
+                    ),
+                ),
+            )
+        }
+
+        val now = timeProvider.nowEpochMillis()
+        val trimmedNote = current.note.trim().ifBlank { null }
+        val pendingPhotoPath = current.pendingPhotoPath
+        val preservedDate = current.readingDate
+
+        viewModelScope.launch {
+            var committedPhotoPath: String? = null
+            runCatching {
+                committedPhotoPath = if (pendingPhotoPath != null) {
+                    readingPhotoStore.commitPendingPhoto(pendingPhotoPath)
+                } else {
+                    null
+                }
+                val readingsToSave = filledInputs.mapNotNull { input ->
+                    val value = input.parsedValue ?: return@mapNotNull null
+                    Reading(
+                        registerId = input.registerId,
+                        readingDate = current.readingDate,
+                        recordedAtEpochMillis = now,
+                        value = value,
+                        kind = ReadingKind.REGULAR,
+                        isRollover = input.isRollover,
+                        note = trimmedNote,
+                        reportedToProvider = current.reportedToProvider,
+                        photoPath = committedPhotoPath,
+                    )
+                }
+                readingRepository.upsertReadings(readingsToSave)
+            }.onSuccess {
+                overlayState.update { overlay ->
+                    val active = overlay.meterRound ?: return@update overlay
+                    val nextSession = active.session.markCurrentSaved()
+                    overlay.copy(
+                        meterRound = buildMeterRoundStateForSession(
+                            session = nextSession,
+                            raw = latestRawData.value,
+                            readingDate = preservedDate,
+                            today = timeProvider.today(),
+                        ),
+                    )
+                }
+            }.onFailure { error ->
+                committedPhotoPath?.let { orphan ->
+                    readingPhotoStore.deleteCommittedPhoto(orphan)
+                }
+                overlayState.update { overlay ->
+                    val active = overlay.meterRound ?: return@update overlay
+                    overlay.copy(
+                        meterRound = active.copy(
+                            currentDraft = active.currentDraft?.copy(
+                                isSaving = false,
+                                formError = error.message ?: "Speichern fehlgeschlagen.",
+                            ),
+                        ),
+                    )
+                }
+            }
+        }
+    }
+
+    private fun buildMeterRoundStateForSession(
+        session: MeterRoundSession,
+        raw: RawDashboardData,
+        readingDate: LocalDate,
+        today: LocalDate,
+    ): MeterRoundState {
+        val nextEntry = session.currentEntry
+            ?: return MeterRoundState(
+                session = session,
+                currentDraft = null,
+                isCurrentAlreadyReadToday = false,
+            )
+        val meter = raw.allMeters.firstOrNull { it.meter.id == nextEntry.meterId && it.meter.isActive }
+            ?: return MeterRoundState(
+                session = session.markCurrentSkipped(),
+                currentDraft = null,
+                isCurrentAlreadyReadToday = false,
+            )
+        val draft = buildQuickReadingSheetState(
+            meterWithRegisters = meter,
+            allReadings = raw.allReadings,
+            readingDate = readingDate,
+        )
+        val alreadyReadToday = draft.registerInputs.any { it.latestDate == today }
+        return MeterRoundState(
+            session = session,
+            currentDraft = draft,
+            isCurrentAlreadyReadToday = alreadyReadToday,
+        )
+    }
+
+    private fun detectOutliersForDraft(
+        draft: QuickReadingSheetState,
+        filledInputs: List<RegisterReadingInputState>,
+        raw: RawDashboardData,
+    ): List<OutlierAssessment> {
+        val selectedMeter = raw.allMeters.firstOrNull { it.meter.id == draft.selectedMeterId }
+        val supplyPointMeters = selectedMeter?.let { target ->
+            raw.allMeters.filter { it.meter.supplyPointId == target.meter.supplyPointId }
+        }.orEmpty()
+        val readingsByRegister = raw.allReadings.groupBy { it.registerId }
+
+        return filledInputs.mapNotNull { input ->
+            val parsed = input.parsedValue ?: return@mapNotNull null
+            val roleSegments = supplyPointMeters.flatMap { mwr ->
+                mwr.registers
+                    .filter { it.role == input.role }
+                    .map { reg ->
+                        RegisterReadingSegment(
+                            registerId = reg.id,
+                            role = reg.role,
+                            unit = reg.unit,
+                            rolloverDigits = reg.effectiveRolloverDigits(mwr.meter.rolloverDigits),
+                            readings = readingsByRegister[reg.id].orEmpty(),
+                        )
+                    }
+            }
+            val supplyTimeline = if (roleSegments.isNotEmpty()) {
+                ConsumptionInterpolator.buildTimeline(roleSegments, input.unit)
+            } else {
+                null
+            }
+            ConsumptionOutlierDetector.evaluateCandidate(
+                candidateDate = draft.readingDate,
+                candidateValue = parsed,
+                isRolloverMarked = input.isRollover,
+                existingRegisterReadings = readingsByRegister[input.registerId].orEmpty(),
+                registerRole = input.role,
+                rolloverDigits = input.rolloverDigits,
+                priorSupplyPointTimeline = supplyTimeline,
+            )
         }
     }
 
@@ -903,6 +1316,7 @@ class DashboardViewModel @Inject constructor(
         RegisterRole.LOW_TARIFF_NT -> "NT"
         RegisterRole.GRID_IMPORT -> "Bezug"
         RegisterRole.PV_FEED_IN -> "Einspeisung"
+        RegisterRole.SOLAR_GENERATION -> "Solar"
         RegisterRole.GAS_VOLUME -> "Gas"
         RegisterRole.HEAT_ENERGY -> "Wärme"
         RegisterRole.WATER_VOLUME -> "Wasser"

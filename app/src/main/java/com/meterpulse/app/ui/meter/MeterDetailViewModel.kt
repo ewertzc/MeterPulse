@@ -4,12 +4,19 @@ import androidx.lifecycle.SavedStateHandle
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import androidx.navigation.toRoute
+import com.meterpulse.app.domain.math.BalconySolarSavingsCalculator
+import com.meterpulse.app.domain.math.BalconySolarSummary
+import com.meterpulse.app.domain.math.ConsumptionInterpolator
 import com.meterpulse.app.domain.math.ConsumptionOutlierDetector
+import com.meterpulse.app.domain.math.ConsumptionTimeline
 import com.meterpulse.app.domain.math.InstallationDateValidationResult
 import com.meterpulse.app.domain.math.MeterInstallationDateValidator
 import com.meterpulse.app.domain.math.OutlierAssessment
 import com.meterpulse.app.domain.math.PlausibilityReport
+import com.meterpulse.app.domain.math.PrepaymentProjectionEngine
+import com.meterpulse.app.domain.math.PrepaymentRecommendation
 import com.meterpulse.app.domain.math.ReadingPlausibilityChecker
+import com.meterpulse.app.domain.math.RegisterReadingSegment
 import com.meterpulse.app.domain.model.MeasurementUnit
 import com.meterpulse.app.domain.model.MeterReplacement
 import com.meterpulse.app.domain.model.MeterReplacementRequest
@@ -19,6 +26,7 @@ import com.meterpulse.app.domain.model.Reading
 import com.meterpulse.app.domain.model.RegisterRole
 import com.meterpulse.app.domain.model.ReplacementRegisterSpec
 import com.meterpulse.app.domain.ocr.ReadingPhotoStore
+import com.meterpulse.app.domain.repository.ContractRepository
 import com.meterpulse.app.domain.repository.MeterRepository
 import com.meterpulse.app.domain.repository.ReadingRepository
 import com.meterpulse.app.domain.time.TimeProvider
@@ -102,6 +110,8 @@ data class MeterDetailUiState(
     val meterWithRegisters: MeterWithRegisters? = null,
     val history: List<ReadingHistoryItem> = emptyList(),
     val replacements: List<MeterReplacement> = emptyList(),
+    val prepaymentRecommendation: PrepaymentRecommendation? = null,
+    val balconySolarSummary: BalconySolarSummary? = null,
     val editReadingSheet: EditReadingSheetState? = null,
     val pendingDeleteReading: ReadingHistoryItem? = null,
     val editMeterSheet: EditMeterSheetState? = null,
@@ -128,6 +138,7 @@ class MeterDetailViewModel @Inject constructor(
     savedStateHandle: SavedStateHandle,
     private val meterRepository: MeterRepository,
     private val readingRepository: ReadingRepository,
+    private val contractRepository: ContractRepository,
     private val readingPhotoStore: ReadingPhotoStore,
     private val timeProvider: TimeProvider,
 ) : ViewModel() {
@@ -144,10 +155,17 @@ class MeterDetailViewModel @Inject constructor(
 
     val uiState: StateFlow<MeterDetailUiState> = combine(
         meterRepository.observeAllMetersWithRegisters(),
-        readingRepository.observeReadingsForMeter(meterId),
+        readingRepository.observeAllReadings(),
+        contractRepository.observeAllContractsWithPeriods(),
         overlayState,
-    ) { allMeters, meterReadings, overlay ->
+    ) { allMeters, allReadings, allContracts, overlay ->
         val meter = allMeters.firstOrNull { it.meter.id == meterId }
+        val meterRegisterIds = meter?.registers?.mapTo(HashSet()) { it.id }.orEmpty()
+        val meterReadings = if (meterRegisterIds.isEmpty()) {
+            emptyList()
+        } else {
+            allReadings.filter { it.registerId in meterRegisterIds }
+        }
         latestMeter.value = meter
         latestReadings.value = meterReadings
         val history = if (meter != null) {
@@ -155,10 +173,50 @@ class MeterDetailViewModel @Inject constructor(
         } else {
             emptyList()
         }
+        val isBalconySolar = meter?.meter?.meterType?.isBalconySolar == true
+        val spMeters = if (meter != null) {
+            allMeters.filter { it.meter.supplyPointId == meter.meter.supplyPointId }
+        } else {
+            emptyList()
+        }
+        val spContracts = if (meter != null) {
+            allContracts.filter { it.contract.supplyPointId == meter.meter.supplyPointId }
+        } else {
+            emptyList()
+        }
+        val balconySolarSummary = if (meter != null && isBalconySolar) {
+            val timelinesByRole = buildTimelinesByRole(spMeters, allReadings)
+            BalconySolarSavingsCalculator.buildSummary(
+                timeline = timelinesByRole[RegisterRole.SOLAR_GENERATION],
+                balconySolarContracts = spContracts,
+                allMeters = allMeters,
+                allContracts = allContracts,
+                asOfDate = timeProvider.today(),
+            )
+        } else {
+            null
+        }
+        val recommendation = if (meter != null && meter.meter.isActive && !isBalconySolar) {
+            if (spContracts.any { it.contract.isActive }) {
+                val timelinesByRole = buildTimelinesByRole(spMeters, allReadings)
+                PrepaymentProjectionEngine.projectBillingCycle(
+                    meterType = meter.meter.meterType,
+                    timelinesByRole = timelinesByRole,
+                    contracts = spContracts,
+                    asOfDate = timeProvider.today(),
+                ).prepaymentRecommendation
+            } else {
+                null
+            }
+        } else {
+            null
+        }
         MeterDetailUiState(
             isLoading = false,
             meterWithRegisters = meter,
             history = history,
+            prepaymentRecommendation = recommendation,
+            balconySolarSummary = balconySolarSummary,
             editReadingSheet = overlay.editReadingSheet,
             pendingDeleteReading = overlay.pendingDeleteReading,
             editMeterSheet = overlay.editMeterSheet,
@@ -692,5 +750,28 @@ class MeterDetailViewModel @Inject constructor(
             editingReadingId = sheet.reading.id,
         )
         return sheet.copy(parseError = null, plausibilityReport = report)
+    }
+
+    private fun buildTimelinesByRole(
+        supplyPointMeters: List<MeterWithRegisters>,
+        allReadings: List<Reading>,
+    ): Map<RegisterRole, ConsumptionTimeline> {
+        val readingsByRegister = allReadings.groupBy { it.registerId }
+        val segmentsByRole = mutableMapOf<RegisterRole, MutableList<RegisterReadingSegment>>()
+        for (mwr in supplyPointMeters) {
+            for (reg in mwr.registers) {
+                val seg = RegisterReadingSegment(
+                    registerId = reg.id,
+                    role = reg.role,
+                    unit = reg.unit,
+                    rolloverDigits = reg.effectiveRolloverDigits(mwr.meter.rolloverDigits),
+                    readings = readingsByRegister[reg.id].orEmpty(),
+                )
+                segmentsByRole.getOrPut(reg.role) { mutableListOf() }.add(seg)
+            }
+        }
+        return segmentsByRole.mapValues { (role, segments) ->
+            ConsumptionInterpolator.buildTimeline(segments, role.unit)
+        }
     }
 }

@@ -217,6 +217,105 @@ class BuildWidgetSnapshotUseCaseTest {
         assertEquals(BigDecimal("7777"), snapshot.meterRows.first().latestReadingValue)
     }
 
+    @Test
+    fun `remote views bitmap payload budget stays strictly under 300 KB for SizeMode Exact`() {
+        val maxPayloadBytes = WidgetGraphicSpecs.totalBitmapPayloadBytes(
+            hasRing = true,
+            sparklineCount = WidgetGraphicSpecs.MAX_SPARKLINES_PER_WIDGET,
+        )
+        assertEquals(195_840, WidgetGraphicSpecs.ringBitmapBytes())
+        assertEquals(13_312, WidgetGraphicSpecs.sparklineBitmapBytes())
+        assertEquals(249_088, maxPayloadBytes)
+        assertTrue(
+            "Widget bitmap IPC payload ($maxPayloadBytes B) must stay under ${WidgetGraphicSpecs.MAX_REMOTE_VIEWS_BITMAP_BUDGET_BYTES} B",
+            maxPayloadBytes <= WidgetGraphicSpecs.MAX_REMOTE_VIEWS_BITMAP_BUDGET_BYTES,
+        )
+    }
+
+    @Test
+    fun `WidgetSparklineNormalizer normalizes, windows to 6 points, handles flat series and fewer than 2 points`() {
+        assertTrue(WidgetSparklineNormalizer.normalize(emptyList()).isEmpty())
+        assertTrue(WidgetSparklineNormalizer.normalize(listOf(4.2)).isEmpty())
+        assertTrue(WidgetSparklineNormalizer.normalize(listOf(Double.NaN, -1.0, 5.0)).isEmpty())
+
+        // Flat series -> centered 0.5f
+        assertEquals(listOf(0.5f, 0.5f, 0.5f), WidgetSparklineNormalizer.normalize(listOf(10.0, 10.0, 10.0)))
+
+        // > 6 points -> takes last 6 and normalizes [10..30] to [0..1]
+        val normalized = WidgetSparklineNormalizer.normalize(
+            listOf(99.0, 88.0, 10.0, 15.0, 20.0, 25.0, 30.0, 20.0),
+            maxPoints = 6,
+        )
+        assertEquals(6, normalized.size)
+        assertEquals(0.0f, normalized[0], 0.0001f)
+        assertEquals(0.25f, normalized[1], 0.0001f)
+        assertEquals(0.50f, normalized[2], 0.0001f)
+        assertEquals(0.75f, normalized[3], 0.0001f)
+        assertEquals(1.00f, normalized[4], 0.0001f)
+        assertEquals(0.50f, normalized[5], 0.0001f)
+    }
+
+    @Test
+    fun `builds multi-medium gauge segments, cost-mix fallback mode, and normalized meter sparklines`() {
+        val elecMeter = singleMeter(id = 1L, name = "Strom", type = MeterType.ELECTRICITY_SINGLE)
+        val gasMeter = singleMeter(id = 2L, name = "Gas", type = MeterType.GAS)
+        val readings = listOf(
+            // 4 monthly readings for electricity -> >= 2 monthly sparkline points
+            reading(id = 1L, registerId = 101L, date = LocalDate.of(2026, 1, 1), value = "1000"),
+            reading(id = 2L, registerId = 101L, date = LocalDate.of(2026, 3, 1), value = "1600"),
+            reading(id = 3L, registerId = 101L, date = LocalDate.of(2026, 5, 1), value = "2100"),
+            reading(id = 4L, registerId = 101L, date = LocalDate.of(2026, 7, 1), value = "2700"),
+            // 2 readings for gas
+            reading(id = 5L, registerId = 102L, date = LocalDate.of(2026, 1, 1), value = "500"),
+            reading(id = 6L, registerId = 102L, date = LocalDate.of(2026, 7, 1), value = "1100"),
+        )
+
+        // 1. Standard prepayment mode: 2 medium segments + non-empty sparklines
+        val withPrepayment = BuildWidgetSnapshotUseCase.build(
+            allMeters = listOf(elecMeter, gasMeter),
+            allReadings = readings,
+            allContracts = listOf(
+                electricityContract(id = 10L, supplyPointId = 1L, monthlyPrepaymentEur = "100.00"),
+                gasContract(id = 20L, supplyPointId = 2L),
+            ),
+            asOfDate = asOfDate,
+            maxMeterRows = 4,
+        )
+        assertTrue(withPrepayment.hasProjectedContracts)
+        assertTrue(withPrepayment.hasAnyPrepaymentConfigured)
+        val gauge = withPrepayment.gaugeModel
+        assertNotNull(gauge)
+        assertFalse(gauge!!.isFallbackMixMode)
+        assertEquals(2, gauge.segments.size)
+        assertEquals(
+            setOf(UtilityMedium.ELECTRICITY, UtilityMedium.GAS),
+            gauge.segments.map { it.medium }.toSet(),
+        )
+        assertNotNull(gauge.utilizationPercent)
+
+        val elecRow = withPrepayment.meterRows.first { it.meterId == 1L }
+        assertTrue("Expected >= 2 sparkline points for multi-month readings", elecRow.sparklinePoints.size >= 2)
+        assertTrue(elecRow.sparklinePoints.all { it in 0f..1f })
+
+        // 2. Cost-mix fallback mode when 0 EUR prepayment is configured
+        val zeroPrepayment = BuildWidgetSnapshotUseCase.build(
+            allMeters = listOf(elecMeter),
+            allReadings = readings.filter { it.registerId == 101L },
+            allContracts = listOf(
+                electricityContract(id = 11L, supplyPointId = 1L, monthlyPrepaymentEur = "0.00"),
+            ),
+            asOfDate = asOfDate,
+        )
+        assertTrue(zeroPrepayment.hasProjectedContracts)
+        assertFalse(zeroPrepayment.hasAnyPrepaymentConfigured)
+        val mixGauge = zeroPrepayment.gaugeModel
+        assertNotNull(mixGauge)
+        assertTrue(mixGauge!!.isFallbackMixMode)
+        assertNull(mixGauge.utilizationPercent)
+        assertEquals(1, mixGauge.segments.size)
+        assertEquals(260f, mixGauge.filledSweepDeg, 0.1f)
+    }
+
     private fun singleMeter(id: Long, name: String, type: MeterType): MeterWithRegisters {
         val role = type.defaultRegisterRoles.first()
         return MeterWithRegisters(

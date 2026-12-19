@@ -12,7 +12,9 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.TrendingDown
 import androidx.compose.material.icons.automirrored.rounded.TrendingFlat
+import androidx.compose.material.icons.automirrored.rounded.TrendingUp
 import androidx.compose.material.icons.rounded.Bolt
 import androidx.compose.material.icons.rounded.CalendarToday
 import androidx.compose.material.icons.rounded.CheckCircle
@@ -56,7 +58,10 @@ import com.meterpulse.app.domain.math.OutlierAssessment
 import com.meterpulse.app.domain.math.OutlierLevel
 import com.meterpulse.app.domain.math.PlausibilityFinding
 import com.meterpulse.app.domain.math.PlausibilitySeverity
+import com.meterpulse.app.domain.math.PrepaymentRecommendation
 import com.meterpulse.app.domain.math.PrepaymentTrafficLight
+import com.meterpulse.app.domain.math.RecommendationAction
+import com.meterpulse.app.domain.math.RecommendationScope
 import com.meterpulse.app.domain.model.MeasurementUnit
 import com.meterpulse.app.domain.model.UtilityMedium
 import com.meterpulse.app.ui.common.GermanNumberFormat
@@ -682,4 +687,115 @@ fun OutlierInfoDialog(
             }
         },
     )
+}
+
+/**
+ * Compact single-line prepayment recommendation row used in Meter Detail, Contracts, and Overview.
+ * Always pairs semantic icon + tint + explicit label (never conveys status by color alone).
+ */
+@Composable
+fun PrepaymentRecommendationLine(
+    recommendation: PrepaymentRecommendation,
+    modifier: Modifier = Modifier,
+) {
+    val semantic = MeterPulseThemeTokens.semanticColors
+    val amountText = GermanNumberFormat.formatCompactEuro(recommendation.recommendedMonthlyEur)
+    val deltaText = GermanNumberFormat.formatCompactEuro(recommendation.deltaEur, signed = true)
+
+    val icon: ImageVector
+    val tint: Color
+    val textColor: Color
+    val label: String
+
+    when {
+        recommendation.isAlreadyCovered -> {
+            icon = Icons.Rounded.CheckCircle
+            tint = semantic.balanceCredit
+            textColor = semantic.balanceCredit
+            label = stringResource(R.string.prepayment_rec_already_covered)
+        }
+
+        recommendation.action == RecommendationAction.ON_TRACK -> {
+            icon = Icons.Rounded.CheckCircle
+            tint = MaterialTheme.colorScheme.onSurfaceVariant
+            textColor = MaterialTheme.colorScheme.onSurfaceVariant
+            label = stringResource(R.string.prepayment_rec_on_track)
+        }
+
+        recommendation.action == RecommendationAction.SET_INITIAL -> {
+            icon = Icons.Rounded.Info
+            tint = MaterialTheme.colorScheme.onSurfaceVariant
+            textColor = MaterialTheme.colorScheme.onSurfaceVariant
+            label = when {
+                recommendation.scope == RecommendationScope.NEXT_CYCLE ->
+                    stringResource(R.string.prepayment_rec_initial_next_cycle, amountText)
+                recommendation.remainingInstallments == 1 ->
+                    stringResource(R.string.prepayment_rec_initial_remaining_one, amountText)
+                else ->
+                    stringResource(
+                        R.string.prepayment_rec_initial_remaining,
+                        amountText,
+                        recommendation.remainingInstallments,
+                    )
+            }
+        }
+
+        recommendation.action == RecommendationAction.INCREASE -> {
+            icon = Icons.AutoMirrored.Rounded.TrendingUp
+            tint = semantic.balanceDeficit
+            textColor = semantic.balanceDeficit
+            label = when {
+                recommendation.scope == RecommendationScope.NEXT_CYCLE ->
+                    stringResource(R.string.prepayment_rec_next_cycle, amountText, deltaText)
+                recommendation.remainingInstallments == 1 ->
+                    stringResource(R.string.prepayment_rec_remaining_one, amountText, deltaText)
+                else ->
+                    stringResource(
+                        R.string.prepayment_rec_remaining,
+                        amountText,
+                        deltaText,
+                        recommendation.remainingInstallments,
+                    )
+            }
+        }
+
+        else -> {
+            icon = Icons.AutoMirrored.Rounded.TrendingDown
+            tint = semantic.balanceCredit
+            textColor = semantic.balanceCredit
+            label = when {
+                recommendation.scope == RecommendationScope.NEXT_CYCLE ->
+                    stringResource(R.string.prepayment_rec_next_cycle, amountText, deltaText)
+                recommendation.remainingInstallments == 1 ->
+                    stringResource(R.string.prepayment_rec_remaining_one, amountText, deltaText)
+                else ->
+                    stringResource(
+                        R.string.prepayment_rec_remaining,
+                        amountText,
+                        deltaText,
+                        recommendation.remainingInstallments,
+                    )
+            }
+        }
+    }
+
+    Row(
+        modifier = modifier.fillMaxWidth(),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(6.dp),
+    ) {
+        Icon(
+            imageVector = icon,
+            contentDescription = null,
+            tint = tint,
+            modifier = Modifier.size(16.dp),
+        )
+        Text(
+            text = label,
+            style = MaterialTheme.typography.labelMedium.withTabularNumerals(),
+            color = textColor,
+            maxLines = 2,
+            overflow = TextOverflow.Ellipsis,
+        )
+    }
 }

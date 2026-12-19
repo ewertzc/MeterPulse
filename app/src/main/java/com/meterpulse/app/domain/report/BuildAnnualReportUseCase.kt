@@ -1,5 +1,6 @@
 package com.meterpulse.app.domain.report
 
+import com.meterpulse.app.domain.math.BalconySolarSavingsCalculator
 import com.meterpulse.app.domain.math.BillingCycleResolver
 import com.meterpulse.app.domain.math.BonusAllocationMode
 import com.meterpulse.app.domain.math.ConsumptionInterpolator
@@ -7,6 +8,7 @@ import com.meterpulse.app.domain.math.ConsumptionTimeline
 import com.meterpulse.app.domain.math.DateRange
 import com.meterpulse.app.domain.math.DomainMathConfig
 import com.meterpulse.app.domain.math.RegisterReadingSegment
+import com.meterpulse.app.domain.math.SavingsRateSource
 import com.meterpulse.app.domain.math.StepDeltaResult
 import com.meterpulse.app.domain.math.TariffCostCalculator
 import com.meterpulse.app.domain.math.calendarMonthFraction
@@ -104,6 +106,8 @@ object BuildAnnualReportUseCase {
                 activeMeter = activeMeter,
                 supplyPointMeters = metersBySupplyPoint[activeMeter.meter.supplyPointId].orEmpty(),
                 supplyPointContracts = contractsBySupplyPoint[activeMeter.meter.supplyPointId].orEmpty(),
+                allMeters = allMeters,
+                allContracts = allContracts,
                 readingsByRegisterId = readingsByRegisterId,
                 periodSpec = periodSpec,
                 asOfDate = asOfDate,
@@ -123,13 +127,13 @@ object BuildAnnualReportUseCase {
             defaultFallbackRange
         }
 
-        val sectionsWithCosts = sections.filter { it.netCostEur != null }
+        val sectionsWithCosts = sections.filter { !it.meterType.isBalconySolar && it.netCostEur != null }
         val totalNetCost = if (sectionsWithCosts.isNotEmpty()) {
             sectionsWithCosts.fold(BigDecimal.ZERO) { acc, s -> acc.add(s.netCostEur!!) }.roundCurrency()
         } else {
             null
         }
-        val sectionsWithPrepayments = sections.filter { it.prepaymentsEur != null }
+        val sectionsWithPrepayments = sections.filter { !it.meterType.isBalconySolar && it.prepaymentsEur != null }
         val totalPrepayments = if (sectionsWithPrepayments.isNotEmpty()) {
             sectionsWithPrepayments.fold(BigDecimal.ZERO) { acc, s -> acc.add(s.prepaymentsEur!!) }.roundCurrency()
         } else {
@@ -137,6 +141,12 @@ object BuildAnnualReportUseCase {
         }
         val totalBalance = if (totalNetCost != null && totalPrepayments != null && totalPrepayments > BigDecimal.ZERO) {
             totalPrepayments.subtract(totalNetCost).roundCurrency()
+        } else {
+            null
+        }
+        val solarSavingsSections = sections.filter { it.meterType.isBalconySolar && it.solarSavingsEur != null }
+        val totalSolarSavings = if (solarSavingsSections.isNotEmpty()) {
+            solarSavingsSections.fold(BigDecimal.ZERO) { acc, s -> acc.add(s.solarSavingsEur!!) }.roundCurrency()
         } else {
             null
         }
@@ -163,6 +173,7 @@ object BuildAnnualReportUseCase {
                 singleMeterName = singleMeterName,
                 asOfDate = asOfDate,
             ),
+            totalSolarSavingsEur = totalSolarSavings,
         )
     }
 
@@ -170,12 +181,19 @@ object BuildAnnualReportUseCase {
         activeMeter: MeterWithRegisters,
         supplyPointMeters: List<MeterWithRegisters>,
         supplyPointContracts: List<ContractWithPeriods>,
+        allMeters: List<MeterWithRegisters>,
+        allContracts: List<ContractWithPeriods>,
         readingsByRegisterId: Map<Long, List<Reading>>,
         periodSpec: ReportPeriodSpec,
         asOfDate: LocalDate,
     ): AnnualReportMeterSection {
-        val activeContract = supplyPointContracts.firstOrNull { it.contract.isActive }?.contract
-            ?: supplyPointContracts.firstOrNull()?.contract
+        val isBalconySolar = activeMeter.meter.meterType.isBalconySolar
+        val activeContract = if (isBalconySolar) {
+            null
+        } else {
+            supplyPointContracts.firstOrNull { it.contract.isActive }?.contract
+                ?: supplyPointContracts.firstOrNull()?.contract
+        }
 
         val effectiveRange = when (periodSpec) {
             is ReportPeriodSpec.CalendarYear -> resolveCalendarYearRange(periodSpec.year, asOfDate)
@@ -244,12 +262,32 @@ object BuildAnnualReportUseCase {
             wastewaterCostEur = costResult.wastewaterCostEur,
         )
 
-        val prepaymentsEur = computePrepaymentsForRange(
-            range = effectiveRange,
-            contracts = supplyPointContracts,
-        )
-        val balanceEur = if (costResult.netCostEur != null && prepaymentsEur != null && prepaymentsEur > BigDecimal.ZERO) {
+        val prepaymentsEur = if (isBalconySolar) {
+            null
+        } else {
+            computePrepaymentsForRange(
+                range = effectiveRange,
+                contracts = supplyPointContracts,
+            )
+        }
+        val balanceEur = if (!isBalconySolar && costResult.netCostEur != null && prepaymentsEur != null && prepaymentsEur > BigDecimal.ZERO) {
             prepaymentsEur.subtract(costResult.netCostEur).roundCurrency()
+        } else {
+            null
+        }
+
+        val solarSavings = if (isBalconySolar) {
+            val rateContext = BalconySolarSavingsCalculator.resolveRateContext(
+                balconySolarContracts = supplyPointContracts,
+                allMeters = allMeters,
+                allContracts = allContracts,
+                asOfDate = asOfDate,
+            )
+            BalconySolarSavingsCalculator.calculatePeriodSavings(
+                range = effectiveRange,
+                timeline = timelinesByRole[RegisterRole.SOLAR_GENERATION],
+                rateContext = rateContext,
+            )
         } else {
             null
         }
@@ -271,14 +309,17 @@ object BuildAnnualReportUseCase {
             averagePerMonth = monthlyAvg,
             averagePerDay = dailyAvg,
             coveredDays = costResult.coveredConsumptionDays,
-            baseCostEur = costResult.baseCostEur,
-            energyCostEur = combinedEnergyCost,
-            feedInCreditEur = costResult.feedInCreditEur,
-            bonusCreditEur = costResult.bonusCreditEur,
-            netCostEur = costResult.netCostEur,
+            baseCostEur = if (isBalconySolar) null else costResult.baseCostEur,
+            energyCostEur = if (isBalconySolar) null else combinedEnergyCost,
+            feedInCreditEur = if (isBalconySolar) null else costResult.feedInCreditEur,
+            bonusCreditEur = if (isBalconySolar) null else costResult.bonusCreditEur,
+            netCostEur = if (isBalconySolar) null else costResult.netCostEur,
             prepaymentsEur = prepaymentsEur,
             balanceEur = balanceEur,
             readingRows = readingRows,
+            solarSavingsEur = solarSavings?.savingsEur,
+            solarSavingsEstimated = solarSavings?.rateSource == SavingsRateSource.AUTO_ELECTRICITY_RATE,
+            solarSavingsRateCtPerKwh = solarSavings?.effectiveRateCtPerKwh,
         )
     }
 

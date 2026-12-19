@@ -12,6 +12,7 @@ import com.meterpulse.app.domain.model.RegisterRole
 import com.meterpulse.app.domain.model.SupplyPoint
 import com.meterpulse.app.domain.ocr.NormalizedRect
 import com.meterpulse.app.domain.ocr.OcrPassKind
+import com.meterpulse.app.domain.ocr.OcrPlausibilityStatus
 import com.meterpulse.app.domain.ocr.OcrStabilityState
 import com.meterpulse.app.domain.ocr.OcrTextElement
 import com.meterpulse.app.domain.ocr.ReadingPhotoStore
@@ -20,6 +21,7 @@ import com.meterpulse.app.domain.repository.ReadingRepository
 import com.meterpulse.app.domain.time.TimeProvider
 import java.math.BigDecimal
 import java.time.LocalDate
+import java.util.Locale
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.Flow
@@ -341,6 +343,106 @@ class OcrScannerViewModelTest {
         )
         assertTrue(vm.uiState.value.isFrozen)
         assertNull(vm.uiState.value.selectedCandidate)
+
+        collectJob.cancel()
+    }
+
+    @Test
+    fun `frozen preview inline edit prefills plain editable digits, updates plausibility live, and enables Apply after no-match`() = runTest(testDispatcher) {
+        val iskraMeter = MeterWithRegisters(
+            meter = Meter(
+                id = 31L,
+                supplyPointId = 310L,
+                name = "Iskra Strom",
+                meterType = MeterType.ELECTRICITY_SINGLE,
+                meterNumber = "1ISK-7574",
+                rolloverDigits = 6,
+                createdAtEpochMillis = 1L,
+            ),
+            registers = listOf(MeterRegister(id = 311L, meterId = 31L, role = RegisterRole.SINGLE_TARIFF, sortOrder = 0)),
+        )
+        val photoStore = RecordingPhotoStore()
+        val vm = OcrScannerViewModel(
+            savedStateHandle = SavedStateHandle(mapOf("meterId" to 31L)),
+            meterRepository = StubMeterRepo(listOf(iskraMeter)),
+            readingRepository = StubReadingRepo(
+                listOf(
+                    Reading(id = 1L, registerId = 311L, readingDate = LocalDate.of(2026, 11, 9), recordedAtEpochMillis = 1L, value = BigDecimal("7007")),
+                ),
+            ),
+            readingPhotoStore = photoStore,
+            timeProvider = fixedTime,
+        )
+        val collectJob = launch { vm.uiState.collect {} }
+
+        // 1. Frozen photo initially misreads "1574" (WARNING / Check value against 7007)
+        vm.onOcrFrameText(
+            rawText = "1574 kWh",
+            isManualTrigger = true,
+            pendingPhotoPathFromFrame = "/cache/iskra_1574.jpg",
+            passKind = OcrPassKind.RAW,
+        )
+        assertTrue(vm.uiState.value.isFrozen)
+        assertEquals(OcrPlausibilityStatus.WARNING, vm.uiState.value.selectedCandidate?.plausibilityStatus)
+
+        // 1-tap inline edit prefills raw "1574" without thousands separator or unit
+        vm.startManualEdit(Locale.GERMANY)
+        assertTrue(vm.uiState.value.isEditingManualValue)
+        assertEquals("1574", vm.uiState.value.manualEditText)
+        assertEquals(OcrPlausibilityStatus.WARNING, vm.uiState.value.manualEditStatus)
+
+        // Fixing single flipped digit 1 -> 7 immediately turns status to PLAUSIBLE
+        vm.updateManualEditText("7574")
+        assertEquals(OcrPlausibilityStatus.PLAUSIBLE, vm.uiState.value.manualEditStatus)
+        assertTrue(vm.uiState.value.canApply)
+
+        // Transfer payload carries corrected value + staged proof photo
+        val correctedPayload = vm.buildTransferResult()
+        assertNotNull(correctedPayload)
+        assertEquals("7574", correctedPayload!!.valuesByRegisterId[311L])
+        assertEquals("/cache/iskra_1574.jpg", correctedPayload.pendingPhotoPath)
+
+        // Retake resets manual edit state cleanly
+        vm.resumeLiveScanning()
+        assertFalse(vm.uiState.value.isEditingManualValue)
+        assertEquals("", vm.uiState.value.manualEditText)
+
+        // 2. Frozen photo with no match -> canApply starts false, typing value enables Apply + transfers proof photo
+        vm.onOcrFrameText(
+            rawText = "",
+            isManualTrigger = true,
+            pendingPhotoPathFromFrame = "/cache/iskra_nomatch.jpg",
+            passKind = OcrPassKind.RAW,
+        )
+        assertTrue(vm.uiState.value.isFrozen)
+        assertNull(vm.uiState.value.selectedCandidate)
+        assertFalse(vm.uiState.value.canApply)
+
+        vm.startManualEdit(Locale.US)
+        assertTrue(vm.uiState.value.isEditingManualValue)
+        assertEquals("", vm.uiState.value.manualEditText)
+        assertFalse(vm.uiState.value.canApply)
+
+        vm.updateManualEditText("7574.5")
+        assertTrue(vm.uiState.value.canApply)
+        assertEquals(OcrPlausibilityStatus.PLAUSIBLE, vm.uiState.value.manualEditStatus)
+
+        val manualPayload = vm.buildTransferResult()
+        assertNotNull(manualPayload)
+        assertEquals("7574,5", manualPayload!!.valuesByRegisterId[311L])
+        assertEquals("/cache/iskra_nomatch.jpg", manualPayload.pendingPhotoPath)
+
+        // 3. Locale-aware decimal formatting on prefill (DE ',' vs EN '.') without thousands separators
+        vm.onOcrFrameText(
+            rawText = "7574,5 kWh",
+            isManualTrigger = true,
+            pendingPhotoPathFromFrame = "/cache/iskra_dec.jpg",
+            passKind = OcrPassKind.RAW,
+        )
+        vm.startManualEdit(Locale.GERMANY)
+        assertEquals("7574,5", vm.uiState.value.manualEditText)
+        vm.startManualEdit(Locale.US)
+        assertEquals("7574.5", vm.uiState.value.manualEditText)
 
         collectJob.cancel()
     }

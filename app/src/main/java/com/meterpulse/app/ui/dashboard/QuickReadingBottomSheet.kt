@@ -28,6 +28,8 @@ import androidx.compose.material.icons.rounded.CameraAlt
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.DeleteOutline
+import androidx.compose.material.icons.rounded.FlashlightOff
+import androidx.compose.material.icons.rounded.FlashlightOn
 import androidx.compose.material.icons.rounded.PhotoCamera
 import androidx.compose.material3.Button
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -68,6 +70,7 @@ import com.meterpulse.app.data.ocr.ReadingPhotoStorage
 import com.meterpulse.app.domain.model.MeterWithRegisters
 import com.meterpulse.app.ui.common.GermanNumberFormat
 import com.meterpulse.app.ui.common.labelRes
+import com.meterpulse.app.ui.common.rememberTorchController
 import com.meterpulse.app.ui.components.DateSelectorField
 import com.meterpulse.app.ui.components.MediumSemanticBadge
 import com.meterpulse.app.ui.components.OutlierPreSaveConfirmationDialog
@@ -100,9 +103,15 @@ fun QuickReadingBottomSheet(
     )
     val selectedMeter = activeMeters.firstOrNull { it.meter.id == sheetState.selectedMeterId }
     var previewPhotoPath by remember { mutableStateOf<String?>(null) }
+    val torch = rememberTorchController()
+
+    fun dismissWithTorchOff() {
+        torch.turnOff()
+        onDismiss()
+    }
 
     ModalBottomSheet(
-        onDismissRequest = onDismiss,
+        onDismissRequest = ::dismissWithTorchOff,
         sheetState = modalState,
         containerColor = MaterialTheme.colorScheme.surface,
     ) {
@@ -139,14 +148,38 @@ fun QuickReadingBottomSheet(
                         )
                     }
                 }
-                IconButton(
-                    onClick = onDismiss,
-                    modifier = Modifier.defaultMinSize(minWidth = 48.dp, minHeight = 48.dp),
-                ) {
-                    Icon(
-                        imageVector = Icons.Rounded.Close,
-                        contentDescription = stringResource(R.string.quick_reading_close_cd),
-                    )
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    if (torch.isAvailable) {
+                        IconButton(
+                            onClick = torch.toggle,
+                            modifier = Modifier.defaultMinSize(minWidth = 48.dp, minHeight = 48.dp),
+                        ) {
+                            Icon(
+                                imageVector = if (torch.isTorchOn) {
+                                    Icons.Rounded.FlashlightOn
+                                } else {
+                                    Icons.Rounded.FlashlightOff
+                                },
+                                contentDescription = stringResource(
+                                    if (torch.isTorchOn) R.string.torch_turn_off_cd else R.string.torch_turn_on_cd,
+                                ),
+                                tint = if (torch.isTorchOn) {
+                                    MaterialTheme.colorScheme.primary
+                                } else {
+                                    MaterialTheme.colorScheme.onSurfaceVariant
+                                },
+                            )
+                        }
+                    }
+                    IconButton(
+                        onClick = ::dismissWithTorchOff,
+                        modifier = Modifier.defaultMinSize(minWidth = 48.dp, minHeight = 48.dp),
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.Close,
+                            contentDescription = stringResource(R.string.quick_reading_close_cd),
+                        )
+                    }
                 }
             }
 
@@ -197,7 +230,11 @@ fun QuickReadingBottomSheet(
                 ?: sheetState.registerInputs.firstOrNull()?.registerId
             val ocrButtonCd = stringResource(R.string.ocr_scan_button_cd)
             FilledTonalButton(
-                onClick = { onOpenOcrScanner(sheetState.selectedMeterId, firstEmptyRegId) },
+                onClick = {
+                    // Always release the flash before starting CameraX OCR
+                    torch.turnOff()
+                    onOpenOcrScanner(sheetState.selectedMeterId, firstEmptyRegId)
+                },
                 modifier = Modifier
                     .fillMaxWidth()
                     .defaultMinSize(minHeight = 52.dp)

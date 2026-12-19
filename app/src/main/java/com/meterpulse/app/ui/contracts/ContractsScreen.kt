@@ -1,5 +1,8 @@
 package com.meterpulse.app.ui.contracts
 
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
@@ -26,15 +29,21 @@ import androidx.compose.material.icons.automirrored.rounded.CompareArrows
 import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.Check
+import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.Checklist
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.DeleteOutline
+import androidx.compose.material.icons.rounded.Description
+import androidx.compose.material.icons.rounded.DocumentScanner
 import androidx.compose.material.icons.rounded.Edit
 import androidx.compose.material.icons.rounded.ExpandLess
 import androidx.compose.material.icons.rounded.ExpandMore
+import androidx.compose.material.icons.rounded.Info
+import androidx.compose.material.icons.rounded.PhotoCamera
 import androidx.compose.material.icons.rounded.WarningAmber
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.FilterChip
@@ -52,23 +61,34 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.rememberBottomSheetState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.core.content.FileProvider
 import com.meterpulse.app.R
+import com.meterpulse.app.data.ocr.MlKitContractDocumentScanner
+import com.meterpulse.app.domain.math.PrepaymentRecommendation
 import com.meterpulse.app.domain.model.Contract
 import com.meterpulse.app.domain.model.ContractWithPeriods
 import com.meterpulse.app.domain.model.MeterType
 import com.meterpulse.app.domain.model.TariffPeriod
+import com.meterpulse.app.domain.ocr.ExtractedContractField
 import com.meterpulse.app.ui.common.GermanNumberFormat
 import com.meterpulse.app.ui.common.labelRes
 import com.meterpulse.app.ui.components.DateSelectorField
 import com.meterpulse.app.ui.components.MediumSemanticBadge
 import com.meterpulse.app.ui.components.MeterPulseCard
+import com.meterpulse.app.ui.components.PrepaymentRecommendationLine
 import com.meterpulse.app.ui.theme.MeterPulseThemeTokens
 import com.meterpulse.app.ui.theme.withTabularNumerals
 import java.math.BigDecimal
@@ -83,12 +103,13 @@ fun ContractsScreen(
     onAddTariffPeriod: (Contract, MeterType) -> Unit,
     onEditTariffPeriod: (Contract, TariffPeriod, MeterType) -> Unit,
     onDeleteTariffPeriod: (TariffPeriod) -> Unit,
+    onTogglePastContractsExpanded: () -> Unit = {},
     onToggleArchivedExpanded: () -> Unit,
     onNavigateToOverview: () -> Unit,
     onOpenProviderReport: () -> Unit = {},
     onCompareTariff: (contractId: Long) -> Unit = {},
 ) {
-    if (!uiState.isLoading && uiState.groups.isEmpty() && uiState.archivedGroups.isEmpty()) {
+    if (!uiState.isLoading && uiState.groups.isEmpty() && uiState.pastContracts.isEmpty() && uiState.archivedGroups.isEmpty()) {
         Column(
             modifier = Modifier
                 .fillMaxSize()
@@ -127,7 +148,7 @@ fun ContractsScreen(
         ),
         verticalArrangement = Arrangement.spacedBy(14.dp),
     ) {
-        if (uiState.groups.isNotEmpty()) {
+        if (uiState.groups.any { !it.primaryMeter.meter.meterType.isBalconySolar }) {
             item(key = "provider_report_entry") {
                 MeterPulseCard(onClick = onOpenProviderReport) {
                     Row(
@@ -187,6 +208,72 @@ fun ContractsScreen(
                 onDeleteTariffPeriod = onDeleteTariffPeriod,
                 onCompareTariff = onCompareTariff,
             )
+        }
+
+        if (uiState.pastContracts.isNotEmpty()) {
+            item(key = "past_contracts_section") {
+                MeterPulseCard(onClick = onTogglePastContractsExpanded) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .defaultMinSize(minHeight = 48.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                    ) {
+                        Column(
+                            modifier = Modifier.weight(1f),
+                            verticalArrangement = Arrangement.spacedBy(2.dp),
+                        ) {
+                            Text(
+                                text = stringResource(
+                                    R.string.contracts_past_header,
+                                    uiState.pastContracts.size,
+                                ),
+                                style = MaterialTheme.typography.titleSmall,
+                                color = MaterialTheme.colorScheme.onSurface,
+                            )
+                            Text(
+                                text = stringResource(R.string.contracts_past_subtitle),
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
+                        Icon(
+                            imageVector = if (uiState.pastContractsExpanded) Icons.Rounded.ExpandLess else Icons.Rounded.ExpandMore,
+                            contentDescription = stringResource(
+                                if (uiState.pastContractsExpanded) R.string.contracts_past_collapse_cd else R.string.contracts_past_expand_cd,
+                            ),
+                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                }
+            }
+
+            if (uiState.pastContractsExpanded) {
+                items(
+                    items = uiState.pastContracts,
+                    key = { "past_${it.contractWithPeriods.contract.id}" },
+                ) { item ->
+                    val meter = item.primaryMeter.meter
+                    ContractCard(
+                        contractWithPeriods = item.contractWithPeriods,
+                        meterType = meter.meterType,
+                        meterContextLabel = meter.name,
+                        isExpired = true,
+                        allowCompareTariff = false,
+                        prepaymentRecommendation = null,
+                        onEditContract = { onEditContract(item.contractWithPeriods.contract) },
+                        onDeleteContract = { onDeleteContract(item.contractWithPeriods.contract) },
+                        onAddTariffPeriod = {
+                            onAddTariffPeriod(item.contractWithPeriods.contract, meter.meterType)
+                        },
+                        onEditTariffPeriod = { period ->
+                            onEditTariffPeriod(item.contractWithPeriods.contract, period, meter.meterType)
+                        },
+                        onDeleteTariffPeriod = onDeleteTariffPeriod,
+                    )
+                }
+            }
         }
 
         if (uiState.archivedGroups.isNotEmpty()) {
@@ -328,27 +415,68 @@ private fun SupplyPointContractsSection(
         }
 
         if (group.contracts.isEmpty()) {
-            MeterPulseCard {
-                Text(
-                    text = stringResource(R.string.contracts_none_title),
-                    style = MaterialTheme.typography.titleSmall,
-                    color = MaterialTheme.colorScheme.onSurface,
-                )
-                Text(
-                    text = stringResource(R.string.contracts_none_body),
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-                FilledTonalButton(
-                    onClick = onCreateContract,
-                    modifier = Modifier.defaultMinSize(minHeight = 48.dp),
-                ) {
-                    Icon(
-                        imageVector = Icons.Rounded.Add,
-                        contentDescription = null,
-                        modifier = Modifier.size(18.dp),
+            if (meter.meterType.isBalconySolar) {
+                MeterPulseCard {
+                    Text(
+                        text = stringResource(R.string.contracts_solar_auto_title),
+                        style = MaterialTheme.typography.titleSmall,
+                        color = MaterialTheme.colorScheme.onSurface,
                     )
-                    Text(stringResource(R.string.contracts_create_action))
+                    val autoRate = group.autoFallbackElectricityRateCtPerKwh
+                    Text(
+                        text = if (autoRate != null) {
+                            stringResource(
+                                R.string.contracts_solar_auto_detected,
+                                GermanNumberFormat.formatCtPerKwh(autoRate),
+                            )
+                        } else {
+                            stringResource(R.string.contracts_solar_auto_none)
+                        },
+                        style = MaterialTheme.typography.bodySmall.withTabularNumerals(),
+                        color = MaterialTheme.colorScheme.onSurface,
+                    )
+                    Text(
+                        text = stringResource(R.string.contracts_solar_optional_tip),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                    if (!isArchived) {
+                        FilledTonalButton(
+                            onClick = onCreateContract,
+                            modifier = Modifier.defaultMinSize(minHeight = 48.dp),
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.Add,
+                                contentDescription = null,
+                                modifier = Modifier.size(18.dp),
+                            )
+                            Text(stringResource(R.string.contracts_solar_set_custom_action))
+                        }
+                    }
+                }
+            } else {
+                MeterPulseCard {
+                    Text(
+                        text = stringResource(R.string.contracts_none_title),
+                        style = MaterialTheme.typography.titleSmall,
+                        color = MaterialTheme.colorScheme.onSurface,
+                    )
+                    Text(
+                        text = stringResource(R.string.contracts_none_body),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                    FilledTonalButton(
+                        onClick = onCreateContract,
+                        modifier = Modifier.defaultMinSize(minHeight = 48.dp),
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.Add,
+                            contentDescription = null,
+                            modifier = Modifier.size(18.dp),
+                        )
+                        Text(stringResource(R.string.contracts_create_action))
+                    }
                 }
             }
         } else {
@@ -356,6 +484,9 @@ private fun SupplyPointContractsSection(
                 ContractCard(
                     contractWithPeriods = cwp,
                     meterType = meter.meterType,
+                    isExpired = false,
+                    allowCompareTariff = !isArchived && cwp.contract.isActive && !meter.meterType.isBalconySolar,
+                    prepaymentRecommendation = if (meter.meterType.isBalconySolar) null else group.prepaymentRecommendationFor(cwp.contract.id),
                     onEditContract = { onEditContract(cwp.contract) },
                     onDeleteContract = { onDeleteContract(cwp.contract) },
                     onAddTariffPeriod = { onAddTariffPeriod(cwp.contract) },
@@ -373,6 +504,10 @@ private fun SupplyPointContractsSection(
 private fun ContractCard(
     contractWithPeriods: ContractWithPeriods,
     meterType: MeterType,
+    meterContextLabel: String? = null,
+    isExpired: Boolean = false,
+    allowCompareTariff: Boolean = true,
+    prepaymentRecommendation: PrepaymentRecommendation? = null,
     onEditContract: () -> Unit,
     onDeleteContract: () -> Unit,
     onAddTariffPeriod: () -> Unit,
@@ -384,6 +519,27 @@ private fun ContractCard(
     val sortedPeriods = contractWithPeriods.tariffPeriods.sortedByDescending { it.validFrom }
 
     MeterPulseCard {
+        if (meterContextLabel != null) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                MediumSemanticBadge(
+                    medium = meterType.primaryMedium,
+                    labelOverride = stringResource(meterType.labelRes()),
+                )
+                Text(
+                    text = meterContextLabel,
+                    style = MaterialTheme.typography.labelMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f),
+                )
+            }
+        }
+        val isBalconySolar = meterType.isBalconySolar
         Row(
             modifier = Modifier.fillMaxWidth(),
             verticalAlignment = Alignment.Top,
@@ -391,14 +547,22 @@ private fun ContractCard(
         ) {
             Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                 Text(
-                    text = contract.providerName,
+                    text = if (isBalconySolar) {
+                        stringResource(R.string.contracts_solar_custom_card_title)
+                    } else {
+                        contract.providerName
+                    },
                     style = MaterialTheme.typography.titleMedium,
                     color = MaterialTheme.colorScheme.onSurface,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                 )
                 Text(
-                    text = contract.tariffName,
+                    text = if (isBalconySolar) {
+                        stringResource(R.string.contracts_solar_custom_card_subtitle)
+                    } else {
+                        contract.tariffName
+                    },
                     style = MaterialTheme.typography.bodyMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     maxLines = 1,
@@ -406,11 +570,13 @@ private fun ContractCard(
                 )
             }
             Row(verticalAlignment = Alignment.CenterVertically) {
-                IconButton(
-                    onClick = onEditContract,
-                    modifier = Modifier.defaultMinSize(minWidth = 48.dp, minHeight = 48.dp),
-                ) {
-                    Icon(Icons.Rounded.Edit, contentDescription = stringResource(R.string.contracts_edit_cd))
+                if (!isBalconySolar) {
+                    IconButton(
+                        onClick = onEditContract,
+                        modifier = Modifier.defaultMinSize(minWidth = 48.dp, minHeight = 48.dp),
+                    ) {
+                        Icon(Icons.Rounded.Edit, contentDescription = stringResource(R.string.contracts_edit_cd))
+                    }
                 }
                 IconButton(
                     onClick = onDeleteContract,
@@ -425,23 +591,36 @@ private fun ContractCard(
             }
         }
 
-        FlowRow(
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
-            verticalArrangement = Arrangement.spacedBy(6.dp),
-        ) {
-            MetaChip(
-                text = stringResource(
-                    R.string.contracts_cycle_start_chip,
-                    GermanNumberFormat.formatDayMonth(contract.billingCycleStartMonth, contract.billingCycleStartDay),
-                ),
-            )
-            MetaChip(text = stringResource(R.string.contracts_prepayments_year_chip, contract.prepaymentMonthsPerYear))
-            if (!contract.isActive) {
-                MetaChip(text = stringResource(R.string.contracts_inactive_chip))
+        if (!isBalconySolar) {
+            FlowRow(
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalArrangement = Arrangement.spacedBy(6.dp),
+            ) {
+                if (isExpired) {
+                    MetaChip(
+                        text = stringResource(R.string.contracts_ended_chip),
+                        containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
+                        contentColor = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+                MetaChip(
+                    text = stringResource(
+                        R.string.contracts_cycle_start_chip,
+                        GermanNumberFormat.formatDayMonth(contract.billingCycleStartMonth, contract.billingCycleStartDay),
+                    ),
+                )
+                MetaChip(text = stringResource(R.string.contracts_prepayments_year_chip, contract.prepaymentMonthsPerYear))
+                if (!isExpired && !contract.isActive) {
+                    MetaChip(text = stringResource(R.string.contracts_inactive_chip))
+                }
+                if (!contract.contractNumber.isNullOrBlank()) {
+                    MetaChip(text = stringResource(R.string.common_nr_prefix, contract.contractNumber))
+                }
             }
-            if (!contract.contractNumber.isNullOrBlank()) {
-                MetaChip(text = stringResource(R.string.common_nr_prefix, contract.contractNumber))
-            }
+        }
+
+        if (!isBalconySolar && !isExpired && prepaymentRecommendation != null) {
+            PrepaymentRecommendationLine(recommendation = prepaymentRecommendation)
         }
 
         HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
@@ -485,7 +664,11 @@ private fun ContractCard(
                         contentDescription = null,
                         modifier = Modifier.size(16.dp),
                     )
-                    Text(stringResource(R.string.contracts_add_period_short))
+                    Text(
+                        stringResource(
+                            if (isBalconySolar) R.string.contracts_solar_add_period else R.string.contracts_add_period_short,
+                        ),
+                    )
                 }
             }
 
@@ -498,7 +681,7 @@ private fun ContractCard(
                 )
             }
 
-            if (contract.isActive) {
+            if (!isExpired && allowCompareTariff && contract.isActive) {
                 OutlinedButton(
                     onClick = onCompareTariff,
                     modifier = Modifier
@@ -613,6 +796,11 @@ private fun TariffPeriodRow(
                         rateTags.add(stringResource(R.string.contracts_tag_feed_in, GermanNumberFormat.formatCtPerKwh(it)))
                     }
                 }
+                MeterType.BALCONY_SOLAR -> {
+                    period.workPriceCtPerKwh?.let {
+                        rateTags.add(stringResource(R.string.contracts_solar_tag_rate, GermanNumberFormat.formatCtPerKwh(it)))
+                    }
+                }
                 MeterType.GAS -> {
                     period.workPriceCtPerKwh?.let {
                         rateTags.add(stringResource(R.string.contracts_tag_work, GermanNumberFormat.formatCtPerKwh(it)))
@@ -639,10 +827,12 @@ private fun TariffPeriodRow(
                     }
                 }
             }
-            rateTags.add(stringResource(R.string.contracts_tag_base, GermanNumberFormat.formatCurrency(period.basePriceEurPerMonth)))
-            rateTags.add(stringResource(R.string.contracts_tag_prepayment, GermanNumberFormat.formatCurrency(period.monthlyPrepaymentEur)))
-            if (period.annualBonusEur > BigDecimal.ZERO) {
-                rateTags.add(stringResource(R.string.contracts_tag_bonus, GermanNumberFormat.formatCurrency(period.annualBonusEur)))
+            if (!meterType.isBalconySolar) {
+                rateTags.add(stringResource(R.string.contracts_tag_base, GermanNumberFormat.formatCurrency(period.basePriceEurPerMonth)))
+                rateTags.add(stringResource(R.string.contracts_tag_prepayment, GermanNumberFormat.formatCurrency(period.monthlyPrepaymentEur)))
+                if (period.annualBonusEur > BigDecimal.ZERO) {
+                    rateTags.add(stringResource(R.string.contracts_tag_bonus, GermanNumberFormat.formatCurrency(period.annualBonusEur)))
+                }
             }
 
             FlowRow(
@@ -662,15 +852,19 @@ private fun TariffPeriodRow(
 }
 
 @Composable
-private fun MetaChip(text: String) {
+private fun MetaChip(
+    text: String,
+    containerColor: Color = MaterialTheme.colorScheme.surfaceContainer,
+    contentColor: Color = MaterialTheme.colorScheme.onSurfaceVariant,
+) {
     Surface(
         shape = RoundedCornerShape(8.dp),
-        color = MaterialTheme.colorScheme.surfaceContainer,
+        color = containerColor,
     ) {
         Text(
             text = text,
             style = MaterialTheme.typography.labelSmall.withTabularNumerals(),
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            color = contentColor,
             modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
         )
     }
@@ -684,6 +878,7 @@ fun ContractFormSheet(
     onDismiss: () -> Unit,
     onUpdate: ((ContractFormState) -> ContractFormState) -> Unit,
     onSave: () -> Unit,
+    onRequestDocumentScan: () -> Unit = {},
 ) {
     val modalState = rememberBottomSheetState(
         initialValue = SheetValue.Hidden,
@@ -723,14 +918,21 @@ fun ContractFormSheet(
                 }
             }
 
-            if (!form.isEditMode && groups.size > 1) {
+            DocumentScanPrefillSection(
+                isScanning = form.isScanningDocument,
+                banner = form.scanBanner,
+                onRequestScan = onRequestDocumentScan,
+            )
+
+            val utilityGroups = groups.filter { !it.primaryMeter.meter.meterType.isBalconySolar }
+            if (!form.isEditMode && utilityGroups.size > 1) {
                 Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                     Text(stringResource(R.string.contract_form_supply_point), style = MaterialTheme.typography.titleSmall)
                     FlowRow(
                         horizontalArrangement = Arrangement.spacedBy(8.dp),
                         verticalArrangement = Arrangement.spacedBy(8.dp),
                     ) {
-                        groups.forEach { g ->
+                        utilityGroups.forEach { g ->
                             val selected = g.supplyPointId == form.supplyPointId
                             FilterChip(
                                 selected = selected,
@@ -885,6 +1087,7 @@ fun TariffPeriodFormSheet(
     onDismiss: () -> Unit,
     onUpdate: ((TariffPeriodFormState) -> TariffPeriodFormState) -> Unit,
     onSave: () -> Unit,
+    onRequestDocumentScan: () -> Unit = {},
 ) {
     val modalState = rememberBottomSheetState(
         initialValue = SheetValue.Hidden,
@@ -905,6 +1108,7 @@ fun TariffPeriodFormSheet(
                 .padding(bottom = 24.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
+            val isBalconySolar = form.meterType.isBalconySolar
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 verticalAlignment = Alignment.CenterVertically,
@@ -913,7 +1117,12 @@ fun TariffPeriodFormSheet(
                 Column(modifier = Modifier.weight(1f)) {
                     Text(
                         text = stringResource(
-                            if (form.isEditMode) R.string.tariff_form_title_edit else R.string.tariff_form_title_create,
+                            when {
+                                isBalconySolar && form.isEditMode -> R.string.tariff_form_solar_title_edit
+                                isBalconySolar -> R.string.tariff_form_solar_title_create
+                                form.isEditMode -> R.string.tariff_form_title_edit
+                                else -> R.string.tariff_form_title_create
+                            },
                         ),
                         style = MaterialTheme.typography.titleLarge,
                     )
@@ -929,6 +1138,40 @@ fun TariffPeriodFormSheet(
                 ) {
                     Icon(Icons.Rounded.Close, contentDescription = stringResource(R.string.common_close))
                 }
+            }
+
+            if (isBalconySolar) {
+                Surface(
+                    modifier = Modifier.fillMaxWidth(),
+                    shape = RoundedCornerShape(12.dp),
+                    color = MaterialTheme.colorScheme.surfaceContainer,
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+                        verticalAlignment = Alignment.Top,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.Info,
+                            contentDescription = null,
+                            tint = MeterPulseThemeTokens.semanticColors.pvFeedIn.accent,
+                            modifier = Modifier
+                                .padding(top = 1.dp)
+                                .size(18.dp),
+                        )
+                        Text(
+                            text = stringResource(R.string.contracts_solar_optional_tip),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                }
+            } else {
+                DocumentScanPrefillSection(
+                    isScanning = form.isScanningDocument,
+                    banner = form.scanBanner,
+                    onRequestScan = onRequestDocumentScan,
+                )
             }
 
             DateSelectorField(
@@ -996,6 +1239,16 @@ fun TariffPeriodFormSheet(
                         onValueChange = { v -> onUpdate { it.copy(feedInTariffCtPerKwhText = v) } },
                         label = stringResource(R.string.tariff_form_feed_in_req),
                         placeholder = "8,03",
+                        suffix = "ct/kWh",
+                    )
+                }
+
+                MeterType.BALCONY_SOLAR -> {
+                    DecimalRateField(
+                        value = form.workPriceCtPerKwhText,
+                        onValueChange = { v -> onUpdate { it.copy(workPriceCtPerKwhText = v) } },
+                        label = stringResource(R.string.tariff_form_solar_rate_label),
+                        placeholder = "22,00",
                         suffix = "ct/kWh",
                     )
                 }
@@ -1089,29 +1342,32 @@ fun TariffPeriodFormSheet(
                 }
             }
 
-            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+            if (!isBalconySolar) {
+                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
 
-            DecimalRateField(
-                value = form.basePriceEurPerMonthText,
-                onValueChange = { v -> onUpdate { it.copy(basePriceEurPerMonthText = v) } },
-                label = stringResource(R.string.tariff_form_base_price),
-                placeholder = "14,90",
-                suffix = "€/Mo",
-            )
-            DecimalRateField(
-                value = form.monthlyPrepaymentEurText,
-                onValueChange = { v -> onUpdate { it.copy(monthlyPrepaymentEurText = v) } },
-                label = stringResource(R.string.tariff_form_prepayment),
-                placeholder = "95,00",
-                suffix = "€/Mo",
-            )
-            DecimalRateField(
-                value = form.annualBonusEurText,
-                onValueChange = { v -> onUpdate { it.copy(annualBonusEurText = v) } },
-                label = stringResource(R.string.tariff_form_bonus),
-                placeholder = "100,00",
-                suffix = "€",
-            )
+                val eurPerMonthSuffix = stringResource(R.string.unit_eur_per_month)
+                DecimalRateField(
+                    value = form.basePriceEurPerMonthText,
+                    onValueChange = { v -> onUpdate { it.copy(basePriceEurPerMonthText = v) } },
+                    label = stringResource(R.string.tariff_form_base_price),
+                    placeholder = "14,90",
+                    suffix = eurPerMonthSuffix,
+                )
+                DecimalRateField(
+                    value = form.monthlyPrepaymentEurText,
+                    onValueChange = { v -> onUpdate { it.copy(monthlyPrepaymentEurText = v) } },
+                    label = stringResource(R.string.tariff_form_prepayment),
+                    placeholder = "95,00",
+                    suffix = eurPerMonthSuffix,
+                )
+                DecimalRateField(
+                    value = form.annualBonusEurText,
+                    onValueChange = { v -> onUpdate { it.copy(annualBonusEurText = v) } },
+                    label = stringResource(R.string.tariff_form_bonus),
+                    placeholder = "100,00",
+                    suffix = "€",
+                )
+            }
 
             if (form.errorMessage != null) {
                 Text(
@@ -1131,7 +1387,11 @@ fun TariffPeriodFormSheet(
             ) {
                 Text(
                     stringResource(
-                        if (form.isSaving) R.string.common_saving else R.string.tariff_form_save,
+                        when {
+                            form.isSaving -> R.string.common_saving
+                            isBalconySolar -> R.string.tariff_form_solar_save
+                            else -> R.string.tariff_form_save
+                        },
                     ),
                 )
             }
@@ -1184,7 +1444,71 @@ fun ContractsDialogs(
     onConfirmDeleteContract: () -> Unit,
     onDismissDeletePeriod: () -> Unit,
     onConfirmDeletePeriod: () -> Unit,
+    onScanDocumentUri: (DocumentScanTarget, String) -> Unit = { _, _ -> },
+    onScanCameraFile: (DocumentScanTarget, String) -> Unit = { _, _ -> },
+    onClearCameraScanCache: () -> Unit = {},
 ) {
+    val context = LocalContext.current
+    var activeScanTarget by remember { mutableStateOf<DocumentScanTarget?>(null) }
+    var showScanSourceDialogFor by remember { mutableStateOf<DocumentScanTarget?>(null) }
+    var pendingCameraPath by remember { mutableStateOf<String?>(null) }
+
+    val openDocumentLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.OpenDocument(),
+    ) { uri ->
+        val target = activeScanTarget
+        activeScanTarget = null
+        if (uri != null && target != null) {
+            onScanDocumentUri(target, uri.toString())
+        }
+    }
+
+    val takePictureLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.TakePicture(),
+    ) { captured ->
+        val target = activeScanTarget
+        val filePath = pendingCameraPath
+        activeScanTarget = null
+        pendingCameraPath = null
+        if (captured && target != null && filePath != null) {
+            onScanCameraFile(target, filePath)
+        } else {
+            // Immediately wipe ephemeral camera cache on cancel or failure
+            onClearCameraScanCache()
+        }
+    }
+
+    fun launchDocumentPicker(target: DocumentScanTarget) {
+        activeScanTarget = target
+        openDocumentLauncher.launch(arrayOf("application/pdf", "image/*"))
+    }
+
+    fun launchCameraScan(target: DocumentScanTarget) {
+        // Clear any leftover ephemeral files before creating a fresh temp capture target
+        onClearCameraScanCache()
+        val tempFile = MlKitContractDocumentScanner.prepareEphemeralCameraFile(context)
+        val tempUri = runCatching {
+            FileProvider.getUriForFile(
+                context,
+                "${context.packageName}.fileprovider",
+                tempFile,
+            )
+        }.getOrNull()
+        if (tempUri == null) {
+            onClearCameraScanCache()
+            return
+        }
+        activeScanTarget = target
+        pendingCameraPath = tempFile.absolutePath
+        runCatching {
+            takePictureLauncher.launch(tempUri)
+        }.onFailure {
+            activeScanTarget = null
+            pendingCameraPath = null
+            onClearCameraScanCache()
+        }
+    }
+
     uiState.contractForm?.let { form ->
         ContractFormSheet(
             form = form,
@@ -1192,6 +1516,7 @@ fun ContractsDialogs(
             onDismiss = onDismissContractForm,
             onUpdate = onUpdateContractForm,
             onSave = onSaveContract,
+            onRequestDocumentScan = { showScanSourceDialogFor = DocumentScanTarget.CONTRACT_FORM },
         )
     }
 
@@ -1201,6 +1526,21 @@ fun ContractsDialogs(
             onDismiss = onDismissTariffForm,
             onUpdate = onUpdateTariffForm,
             onSave = onSaveTariffPeriod,
+            onRequestDocumentScan = { showScanSourceDialogFor = DocumentScanTarget.TARIFF_PERIOD_FORM },
+        )
+    }
+
+    showScanSourceDialogFor?.let { target ->
+        DocumentScanSourceDialog(
+            onDismiss = { showScanSourceDialogFor = null },
+            onPickFile = {
+                showScanSourceDialogFor = null
+                launchDocumentPicker(target)
+            },
+            onTakePhoto = {
+                showScanSourceDialogFor = null
+                launchCameraScan(target)
+            },
         )
     }
 
@@ -1254,4 +1594,271 @@ fun ContractsDialogs(
             },
         )
     }
+}
+
+@Composable
+private fun DocumentScanPrefillSection(
+    isScanning: Boolean,
+    banner: DocumentScanBanner?,
+    onRequestScan: () -> Unit,
+) {
+    val semantic = MeterPulseThemeTokens.semanticColors
+
+    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        OutlinedButton(
+            onClick = onRequestScan,
+            enabled = !isScanning,
+            modifier = Modifier
+                .fillMaxWidth()
+                .defaultMinSize(minHeight = 48.dp),
+            shape = RoundedCornerShape(14.dp),
+        ) {
+            if (isScanning) {
+                CircularProgressIndicator(
+                    modifier = Modifier.size(18.dp),
+                    strokeWidth = 2.dp,
+                )
+                Text(
+                    text = stringResource(R.string.doc_scan_scanning),
+                    modifier = Modifier.padding(start = 10.dp),
+                )
+            } else {
+                Icon(
+                    imageVector = Icons.Rounded.DocumentScanner,
+                    contentDescription = null,
+                    modifier = Modifier.size(18.dp),
+                )
+                Text(
+                    text = stringResource(R.string.doc_scan_prefill_button),
+                    modifier = Modifier.padding(start = 8.dp),
+                )
+            }
+        }
+
+        if (banner != null) {
+            val isSuccess = banner is DocumentScanBanner.Prefilled
+            val isError = banner is DocumentScanBanner.PasswordProtected ||
+                banner is DocumentScanBanner.TooLarge ||
+                banner is DocumentScanBanner.Unreadable
+
+            val containerColor = when {
+                isSuccess -> semantic.balanceCreditContainer
+                isError -> semantic.balanceDeficitContainer
+                else -> MaterialTheme.colorScheme.surfaceContainer
+            }
+            val iconTint = when {
+                isSuccess -> semantic.balanceCredit
+                isError -> semantic.balanceDeficit
+                else -> MaterialTheme.colorScheme.onSurfaceVariant
+            }
+            val icon = when {
+                isSuccess -> Icons.Rounded.CheckCircle
+                isError -> Icons.Rounded.WarningAmber
+                else -> Icons.Rounded.Info
+            }
+
+            Surface(
+                modifier = Modifier.fillMaxWidth(),
+                shape = RoundedCornerShape(12.dp),
+                color = containerColor,
+            ) {
+                Row(
+                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+                    verticalAlignment = Alignment.Top,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    Icon(
+                        imageVector = icon,
+                        contentDescription = null,
+                        tint = iconTint,
+                        modifier = Modifier
+                            .padding(top = 1.dp)
+                            .size(18.dp),
+                    )
+                    Column(
+                        modifier = Modifier.weight(1f),
+                        verticalArrangement = Arrangement.spacedBy(2.dp),
+                    ) {
+                        when (banner) {
+                            is DocumentScanBanner.Prefilled -> {
+                                val count = banner.detectedFields.size
+                                if (count > 0) {
+                                    Text(
+                                        text = if (count == 1) {
+                                            stringResource(R.string.doc_scan_banner_detected_one)
+                                        } else {
+                                            stringResource(R.string.doc_scan_banner_detected_many, count)
+                                        },
+                                        style = MaterialTheme.typography.labelLarge,
+                                        color = MaterialTheme.colorScheme.onSurface,
+                                    )
+                                    val fieldLabels = banner.detectedFields.map { field ->
+                                        stringResource(field.labelRes())
+                                    }
+                                    Text(
+                                        text = fieldLabels.joinToString(" · "),
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    )
+                                }
+                                if (banner.annualBaseConverted) {
+                                    Text(
+                                        text = stringResource(R.string.doc_scan_banner_annual_base_note),
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    )
+                                }
+                                if (banner.carriedOverTariffRates) {
+                                    Text(
+                                        text = stringResource(R.string.doc_scan_banner_tariff_carried_over),
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurface,
+                                    )
+                                }
+                            }
+
+                            DocumentScanBanner.NoMatch -> {
+                                Text(
+                                    text = stringResource(R.string.doc_scan_banner_no_match),
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurface,
+                                )
+                            }
+
+                            DocumentScanBanner.PasswordProtected -> {
+                                Text(
+                                    text = stringResource(R.string.doc_scan_err_password_protected),
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurface,
+                                )
+                            }
+
+                            DocumentScanBanner.TooLarge -> {
+                                Text(
+                                    text = stringResource(R.string.doc_scan_err_too_large),
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurface,
+                                )
+                            }
+
+                            DocumentScanBanner.Unreadable -> {
+                                Text(
+                                    text = stringResource(R.string.doc_scan_err_unreadable),
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurface,
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun DocumentScanSourceDialog(
+    onDismiss: () -> Unit,
+    onPickFile: () -> Unit,
+    onTakePhoto: () -> Unit,
+) {
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text(stringResource(R.string.doc_scan_source_title)) },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Surface(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .defaultMinSize(minHeight = 56.dp)
+                        .clickable(onClick = onPickFile),
+                    shape = RoundedCornerShape(14.dp),
+                    color = MaterialTheme.colorScheme.surfaceContainer,
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 14.dp, vertical = 12.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(12.dp),
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.Description,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.primary,
+                            modifier = Modifier.size(22.dp),
+                        )
+                        Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                            Text(
+                                text = stringResource(R.string.doc_scan_source_file),
+                                style = MaterialTheme.typography.titleSmall,
+                                color = MaterialTheme.colorScheme.onSurface,
+                            )
+                            Text(
+                                text = stringResource(R.string.doc_scan_source_file_subtitle),
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
+                    }
+                }
+
+                Surface(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .defaultMinSize(minHeight = 56.dp)
+                        .clickable(onClick = onTakePhoto),
+                    shape = RoundedCornerShape(14.dp),
+                    color = MaterialTheme.colorScheme.surfaceContainer,
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 14.dp, vertical = 12.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(12.dp),
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.PhotoCamera,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.primary,
+                            modifier = Modifier.size(22.dp),
+                        )
+                        Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                            Text(
+                                text = stringResource(R.string.doc_scan_source_camera),
+                                style = MaterialTheme.typography.titleSmall,
+                                color = MaterialTheme.colorScheme.onSurface,
+                            )
+                            Text(
+                                text = stringResource(R.string.doc_scan_source_camera_subtitle),
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
+                    }
+                }
+            }
+        },
+        confirmButton = {},
+        dismissButton = {
+            TextButton(onClick = onDismiss) {
+                Text(stringResource(R.string.common_cancel))
+            }
+        },
+    )
+}
+
+private fun ExtractedContractField.labelRes(): Int = when (this) {
+    ExtractedContractField.CONTRACT_NUMBER -> R.string.doc_scan_field_contract_number
+    ExtractedContractField.METER_NUMBER -> R.string.report_field_meter_number
+    ExtractedContractField.VALID_FROM -> R.string.doc_scan_field_valid_from
+    ExtractedContractField.VALID_UNTIL -> R.string.doc_scan_field_valid_until
+    ExtractedContractField.WORK_PRICE -> R.string.doc_scan_field_work_price
+    ExtractedContractField.WORK_PRICE_HT -> R.string.doc_scan_field_work_ht
+    ExtractedContractField.WORK_PRICE_NT -> R.string.doc_scan_field_work_nt
+    ExtractedContractField.FEED_IN_TARIFF -> R.string.doc_scan_field_feed_in
+    ExtractedContractField.WATER_PRICE -> R.string.doc_scan_field_water
+    ExtractedContractField.WASTEWATER_PRICE -> R.string.doc_scan_field_wastewater
+    ExtractedContractField.GAS_Z_FACTOR -> R.string.doc_scan_field_gas_z
+    ExtractedContractField.GAS_CALORIFIC_VALUE_HS -> R.string.doc_scan_field_gas_hs
+    ExtractedContractField.BASE_PRICE -> R.string.doc_scan_field_base_price
+    ExtractedContractField.MONTHLY_PREPAYMENT -> R.string.doc_scan_field_prepayment
+    ExtractedContractField.PREPAYMENT_MONTHS_PER_YEAR -> R.string.doc_scan_field_prepayment_months
 }

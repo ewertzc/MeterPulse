@@ -18,6 +18,7 @@ import com.meterpulse.app.domain.backup.BackupReminderDecision
 import com.meterpulse.app.domain.backup.BackupReminderReason
 import com.meterpulse.app.domain.reminder.ContractDeadlineEvent
 import com.meterpulse.app.domain.reminder.ContractDeadlineKind
+import com.meterpulse.app.domain.reminder.ReminderScheduleCalculator
 import com.meterpulse.app.ui.common.GermanNumberFormat
 import dagger.hilt.android.qualifiers.ApplicationContext
 import javax.inject.Inject
@@ -176,7 +177,10 @@ class ReminderNotificationManager @Inject constructor(
             flags = Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP
             putExtra(ReminderIntents.EXTRA_LAUNCH_ACTION, ReminderLaunchAction.OPEN_CONTRACTS.name)
         }
-        val notificationId = NOTIFICATION_ID_CONTRACT_BASE + (event.eventKey.hashCode() and 0x7FFF)
+        val notificationId = ReminderScheduleCalculator.notificationIdFor(
+            contractId = event.contractId,
+            kind = event.kind,
+        )
         val contentPendingIntent = PendingIntent.getActivity(
             context,
             notificationId,
@@ -276,7 +280,6 @@ class ReminderNotificationManager @Inject constructor(
 
         const val NOTIFICATION_ID_READING = 1101
         const val NOTIFICATION_ID_BACKUP = 1102
-        private const val NOTIFICATION_ID_CONTRACT_BASE = 2000
 
         private const val REQUEST_CODE_OPEN_QUICK_READING = 3101
         private const val REQUEST_CODE_SNOOZE_READING = 3102

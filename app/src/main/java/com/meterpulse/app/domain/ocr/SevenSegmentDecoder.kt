@@ -136,7 +136,8 @@ object SevenSegmentDecoder {
         val total = width * height
         val labels = IntArray(total)
         val queue = IntArray(total)
-        val rawComponents = extractComponents(binaryPixels, width, height, labels, queue)
+        val wideRightCandidates = mutableListOf<ComponentGroup>()
+        val rawComponents = extractComponents(binaryPixels, width, height, labels, queue, wideRightCandidates)
         if (rawComponents.isEmpty()) return null
 
         // Merge vertically stacked, slant-aligned X-overlapping fragments (e.g. split '1' or '0').
@@ -145,14 +146,19 @@ object SevenSegmentDecoder {
         // Filter to digit-plausible height (28 %..92 % of ROI height) and aspect ratio.
         val minDigitH = (height * MIN_DIGIT_HEIGHT_RATIO).roundToInt().coerceAtLeast(6)
         val maxDigitH = (height * MAX_DIGIT_HEIGHT_RATIO).roundToInt()
-        val digitCandidates = mergedGroups.filter { g ->
+        val digitCandidates = mutableListOf<ComponentGroup>()
+        for (g in mergedGroups) {
             val h = g.height
             val w = g.width
             val aspect = w.toFloat() / h.coerceAtLeast(1).toFloat()
             val fill = g.area.toFloat() / (w * h).coerceAtLeast(1).toFloat()
-            h in minDigitH..maxDigitH &&
-                aspect in MIN_DIGIT_ASPECT..MAX_DIGIT_ASPECT &&
-                fill >= 0.14f
+            if (h in minDigitH..maxDigitH && fill >= 0.14f) {
+                if (aspect in MIN_DIGIT_ASPECT..MAX_DIGIT_ASPECT) {
+                    digitCandidates.add(g)
+                } else if (aspect > MAX_DIGIT_ASPECT && aspect <= 2.4f) {
+                    wideRightCandidates.add(g)
+                }
+            }
         }
         if (digitCandidates.size < minDigits) return null
 
@@ -161,6 +167,31 @@ object SevenSegmentDecoder {
         if (candidateRows.isEmpty()) return null
 
         for (row in candidateRows) {
+            // Geometric right-side split safety net: if a wide fused "<digit>kWh" blob sits right
+            // next to >= 3 regular digits with upper-40 % ink concentrated in the left digit zone,
+            // cleanly split the rightmost digit along the local vertical-projection valley.
+            val splitRightDigit = if (row.size >= 3 && wideRightCandidates.isNotEmpty()) {
+                tryExtractRightFusedDigit(
+                    row = row,
+                    wideCandidates = wideRightCandidates,
+                    labels = labels,
+                    width = width,
+                )
+            } else {
+                null
+            }
+            if (splitRightDigit != null) {
+                val extendedDecoded = decodeRowWithBestSlant(
+                    row = row + splitRightDigit,
+                    labels = labels,
+                    width = width,
+                    height = height,
+                )
+                if (extendedDecoded != null && extendedDecoded.digits.size == row.size + 1) {
+                    return extendedDecoded
+                }
+            }
+
             val decoded = decodeRowWithBestSlant(
                 row = row,
                 labels = labels,
@@ -190,11 +221,14 @@ object SevenSegmentDecoder {
         height: Int,
         labels: IntArray,
         queue: IntArray,
+        wideCandidatesOut: MutableList<ComponentGroup>,
     ): MutableList<ComponentGroup> {
         val total = width * height
         val minRawH = (height * MIN_RAW_COMP_HEIGHT_RATIO).roundToInt().coerceAtLeast(4)
         val maxRawH = (height * 0.94f).roundToInt()
         val maxRawW = max((width * 0.28f).roundToInt(), (height * 0.78f).roundToInt())
+        val maxWideRightW = max((width * 0.45f).roundToInt(), (height * 2.2f).roundToInt())
+        val minWideH = (height * MIN_DIGIT_HEIGHT_RATIO).roundToInt().coerceAtLeast(6)
         val minCompArea = (height * height * 0.0008f).roundToInt().coerceAtLeast(12)
 
         val components = mutableListOf<ComponentGroup>()
@@ -249,17 +283,30 @@ object SevenSegmentDecoder {
             val compH = maxY - minY + 1
             val touchesHorizontalEdge = minX <= 1 || maxX >= width - 2
             val isBorderClippedVerticalEdge = touchesHorizontalEdge && compW.toFloat() < compH * 0.36f
-            if (compH in minRawH..maxRawH && compW <= maxRawW && area >= minCompArea && !isBorderClippedVerticalEdge) {
-                components.add(
-                    ComponentGroup(
-                        minX = minX,
-                        minY = minY,
-                        maxX = maxX,
-                        maxY = maxY,
-                        area = area,
-                        labelIds = intArrayOf(label),
-                    ),
-                )
+            if (compH in minRawH..maxRawH && area >= minCompArea && !isBorderClippedVerticalEdge) {
+                if (compW <= maxRawW) {
+                    components.add(
+                        ComponentGroup(
+                            minX = minX,
+                            minY = minY,
+                            maxX = maxX,
+                            maxY = maxY,
+                            area = area,
+                            labelIds = intArrayOf(label),
+                        ),
+                    )
+                } else if (compH >= minWideH && compW <= maxWideRightW) {
+                    wideCandidatesOut.add(
+                        ComponentGroup(
+                            minX = minX,
+                            minY = minY,
+                            maxX = maxX,
+                            maxY = maxY,
+                            area = area,
+                            labelIds = intArrayOf(label),
+                        ),
+                    )
+                }
             }
         }
         return components
@@ -488,6 +535,147 @@ object SevenSegmentDecoder {
             .map { it.second }
     }
 
+    /**
+     * Geometric safety net for fused rightmost `<digit>kWh` blobs on Iskra/eHZ displays.
+     *
+     * Given a main row of >= 3 regular digits (known median width `W`, height `H`, and pitch `P`),
+     * looks for a wide component (`width > 1.35 * W`) immediately to the right of the last digit
+     * whose upper 40 % ink sits almost exclusively in the left digit width `~W` (because `kWh`
+     * sits in the lower half of the row). Splits cleanly at the local vertical-projection minimum
+     * near `minX + W` and returns the isolated left digit box for regular 7-segment classification.
+     */
+    private fun tryExtractRightFusedDigit(
+        row: List<ComponentGroup>,
+        wideCandidates: List<ComponentGroup>,
+        labels: IntArray,
+        width: Int,
+    ): ComponentGroup? {
+        if (row.size < 3 || wideCandidates.isEmpty()) return null
+
+        val fullWidths = row
+            .filter { it.width.toFloat() / it.height.coerceAtLeast(1).toFloat() >= NARROW_ONE_RAW_ASPECT }
+            .map { it.width }
+            .sorted()
+            .ifEmpty { row.map { it.width }.sorted() }
+        val medianW = fullWidths[fullWidths.size / 2].toFloat().coerceAtLeast(8f)
+
+        val sortedHeights = row.map { it.height }.sorted()
+        val medianH = sortedHeights[sortedHeights.size / 2].toFloat().coerceAtLeast(12f)
+        val sortedTops = row.map { it.minY }.sorted()
+        val rowTopY = sortedTops[sortedTops.size / 2]
+        val sortedBottoms = row.map { it.maxY }.sorted()
+        val rowBottomY = sortedBottoms[sortedBottoms.size / 2]
+
+        val pitches = mutableListOf<Float>()
+        for (k in 1 until row.size) {
+            val step = row[k].centerX - row[k - 1].centerX
+            if (step in (medianW * 0.65f)..(medianW * 2.2f)) {
+                pitches.add(step)
+            }
+        }
+        pitches.sort()
+        val medianPitch = if (pitches.isNotEmpty()) pitches[pitches.size / 2] else medianW * 1.28f
+
+        val lastDigit = row.last()
+        val expectedGapMax = max((medianPitch - medianW * 0.45f), medianH * 0.78f).roundToInt()
+
+        val candidate = wideCandidates
+            .filter { wide ->
+                val gapX = wide.minX - lastDigit.maxX
+                val topDiff = abs(wide.minY - rowTopY)
+                val bottomDiff = abs(wide.maxY - rowBottomY)
+                wide.width > medianW * 1.35f &&
+                    gapX >= -(medianW * 0.12f).roundToInt() &&
+                    gapX <= expectedGapMax &&
+                    topDiff <= (medianH * 0.26f).roundToInt() &&
+                    bottomDiff <= (medianH * 0.26f).roundToInt()
+            }
+            .minByOrNull { abs((it.minX - lastDigit.maxX).toFloat()) }
+            ?: return null
+
+        // Verify upper ~40 % of the wide blob has ink concentrated in the left digit width (~W)
+        // while the right side (above trailing "kWh") is predominantly empty.
+        val upperEndY = (candidate.minY + (candidate.height * 0.40f).roundToInt().coerceAtLeast(4))
+            .coerceAtMost(candidate.maxY)
+        val leftZoneEndX = (candidate.minX + (medianW * 1.22f).roundToInt())
+            .coerceAtMost(candidate.maxX - 1)
+        var leftUpperInk = 0
+        var rightUpperInk = 0
+        for (y in candidate.minY..upperEndY) {
+            val rowOff = y * width
+            for (x in candidate.minX..candidate.maxX) {
+                if (belongsToGroup(labels[rowOff + x], candidate.labelIds)) {
+                    if (x <= leftZoneEndX) leftUpperInk++ else rightUpperInk++
+                }
+            }
+        }
+        val minExpectedUpperInk = (medianW * 0.6f).roundToInt().coerceAtLeast(8)
+        if (leftUpperInk < minExpectedUpperInk) return null
+        if (rightUpperInk > (leftUpperInk * 0.25f).roundToInt()) return null
+
+        // Locate the cleanest vertical split column (projection minimum) near `candidate.minX + W`.
+        val searchMinX = (candidate.minX + (medianW * 0.78f).roundToInt())
+            .coerceIn(candidate.minX + 4, (candidate.maxX - 4).coerceAtLeast(candidate.minX + 4))
+        val searchMaxX = (candidate.minX + (medianW * 1.24f).roundToInt())
+            .coerceIn(searchMinX, (candidate.maxX - 4).coerceAtLeast(searchMinX))
+        val targetX = candidate.minX + medianW.roundToInt()
+
+        var bestSplitX = -1
+        var bestColInk = Int.MAX_VALUE
+        var bestDistToTarget = Int.MAX_VALUE
+        for (x in searchMinX..searchMaxX) {
+            var colInk = 0
+            for (y in candidate.minY..candidate.maxY) {
+                if (belongsToGroup(labels[y * width + x], candidate.labelIds)) {
+                    colInk++
+                }
+            }
+            val dist = abs(x - targetX)
+            if (colInk < bestColInk || (colInk == bestColInk && dist < bestDistToTarget)) {
+                bestColInk = colInk
+                bestSplitX = x
+                bestDistToTarget = dist
+            }
+        }
+        if (bestSplitX < 0) return null
+        if (bestColInk > (candidate.height * 0.38f).roundToInt()) return null
+
+        // Compute tight bounding box for the split left digit region.
+        var tMinX = Int.MAX_VALUE
+        var tMaxX = Int.MIN_VALUE
+        var tMinY = Int.MAX_VALUE
+        var tMaxY = Int.MIN_VALUE
+        var tArea = 0
+        for (y in candidate.minY..candidate.maxY) {
+            val rowOff = y * width
+            for (x in candidate.minX..bestSplitX) {
+                if (belongsToGroup(labels[rowOff + x], candidate.labelIds)) {
+                    tArea++
+                    if (x < tMinX) tMinX = x
+                    if (x > tMaxX) tMaxX = x
+                    if (y < tMinY) tMinY = y
+                    if (y > tMaxY) tMaxY = y
+                }
+            }
+        }
+        if (tArea == 0 || tMaxX <= tMinX || tMaxY <= tMinY) return null
+
+        val splitW = tMaxX - tMinX + 1
+        val splitH = tMaxY - tMinY + 1
+        val splitAspect = splitW.toFloat() / splitH.coerceAtLeast(1).toFloat()
+        if (splitH < (medianH * 0.72f).roundToInt()) return null
+        if (splitAspect !in MIN_DIGIT_ASPECT..MAX_DIGIT_ASPECT) return null
+
+        return ComponentGroup(
+            minX = tMinX,
+            minY = tMinY,
+            maxX = tMaxX,
+            maxY = tMaxY,
+            area = tArea,
+            labelIds = candidate.labelIds,
+        )
+    }
+
     private fun decodeRowWithBestSlant(
         row: List<ComponentGroup>,
         labels: IntArray,
@@ -698,11 +886,14 @@ object SevenSegmentDecoder {
         }
 
         // Measure the 7 canonical segments (a..g) via combined span coverage + area density.
+        // Slightly generous outer vertical sampling bands (0..8 left, 20..28 right) absorb mild
+        // edge perspective skew on the leftmost/rightmost digits of wide 6-digit Iskra displays
+        // while staying well clear of the interior hole windows (u=11..17).
         val act = FloatArray(7)
-        act[1] = sampleVerticalSegment(grid, uStart = 21, uEnd = 28, vStart = 9, vEnd = 21)  // b (upper-right)
-        act[2] = sampleVerticalSegment(grid, uStart = 21, uEnd = 28, vStart = 27, vEnd = 39) // c (lower-right)
-        act[4] = sampleVerticalSegment(grid, uStart = 0, uEnd = 7, vStart = 27, vEnd = 39)   // e (lower-left)
-        act[5] = sampleVerticalSegment(grid, uStart = 0, uEnd = 7, vStart = 9, vEnd = 21)    // f (upper-left)
+        act[1] = sampleVerticalSegment(grid, uStart = 20, uEnd = 28, vStart = 9, vEnd = 21)  // b (upper-right)
+        act[2] = sampleVerticalSegment(grid, uStart = 20, uEnd = 28, vStart = 27, vEnd = 39) // c (lower-right)
+        act[4] = sampleVerticalSegment(grid, uStart = 0, uEnd = 8, vStart = 27, vEnd = 39)   // e (lower-left)
+        act[5] = sampleVerticalSegment(grid, uStart = 0, uEnd = 8, vStart = 9, vEnd = 21)    // f (upper-left)
 
         // Open-left digits ('1', '3', classic hookless '7') lack both left vertical strokes (e, f),
         // so their bounding box is narrower and the thick right stem (b, c) can spill into u=14..19.
@@ -773,6 +964,25 @@ object SevenSegmentDecoder {
 
         val bestDigit = ('0'.code + bestDigitIdx).toChar()
         val margin = bestScore - secondScore
+
+        // Guard against a slightly faint/skewed left-edge '0' being misclassified as a hooked '7':
+        // a genuine '7' (hooked or plain) has dead-empty bottom ('d') and lower-left ('e') zones,
+        // whereas a '0' with faint lower strokes still shows clear ink on both 'd' and 'e' (or one
+        // strong + one partial) with an open middle ('g').
+        val hasClosedZeroBottomLoop = act[0] >= 0.45f &&
+            act[1] >= 0.45f &&
+            act[2] >= 0.45f &&
+            act[5] >= 0.40f &&
+            act[6] < 0.35f &&
+            ((act[3] >= 0.30f && act[4] >= 0.30f) ||
+                (max(act[3], act[4]) >= 0.55f && min(act[3], act[4]) >= 0.22f))
+        if (hasClosedZeroBottomLoop && (bestDigit == '7' || exactDigit == '7')) {
+            val zeroScore = bestScorePerDigit[0]
+            if (zeroScore >= EXACT_MIN_SCORE) {
+                return DigitClassification(digit = '0', confidence = zeroScore.coerceIn(0f, 1f))
+            }
+            return null
+        }
 
         if (exactDigit != null) {
             val exactScore = bestScorePerDigit[exactDigit - '0']

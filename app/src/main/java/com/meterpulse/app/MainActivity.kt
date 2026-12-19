@@ -13,6 +13,7 @@ import androidx.hilt.lifecycle.viewmodel.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.meterpulse.app.data.reminder.ReminderIntents
 import com.meterpulse.app.data.reminder.ReminderLaunchAction
+import com.meterpulse.app.domain.qr.MeterQrPayload
 import com.meterpulse.app.ui.shell.MeterPulseApp
 import com.meterpulse.app.ui.shell.MeterPulseShellViewModel
 import com.meterpulse.app.ui.theme.MeterPulseTheme
@@ -24,6 +25,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 class MainActivity : ComponentActivity() {
 
     private val pendingReminderAction = MutableStateFlow<ReminderLaunchAction?>(null)
+    private val pendingQrMeterId = MutableStateFlow<Long?>(null)
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -38,6 +40,7 @@ class MainActivity : ComponentActivity() {
             val shellViewModel: MeterPulseShellViewModel = hiltViewModel()
             val shellUiState by shellViewModel.uiState.collectAsStateWithLifecycle()
             val launchAction by pendingReminderAction.collectAsStateWithLifecycle()
+            val qrMeterId by pendingQrMeterId.collectAsStateWithLifecycle()
             val isDark = resolveDarkTheme(shellUiState.themePreferences.themeMode)
 
             DisposableEffect(isDark) {
@@ -61,6 +64,8 @@ class MainActivity : ComponentActivity() {
                     viewModel = shellViewModel,
                     pendingReminderAction = launchAction,
                     onConsumeReminderAction = { pendingReminderAction.value = null },
+                    pendingQrMeterId = qrMeterId,
+                    onConsumeQrMeterId = { pendingQrMeterId.value = null },
                 )
             }
         }
@@ -73,6 +78,17 @@ class MainActivity : ComponentActivity() {
     }
 
     private fun consumeLaunchIntent(targetIntent: Intent?) {
+        if (targetIntent == null) return
+
+        if (targetIntent.action == Intent.ACTION_VIEW) {
+            val qrMeterId = MeterQrPayload.parseMeterId(targetIntent.dataString)
+            if (qrMeterId != null) {
+                targetIntent.data = null
+                pendingQrMeterId.value = qrMeterId
+                return
+            }
+        }
+
         val action = ReminderIntents.parseLaunchAction(targetIntent) ?: return
         ReminderIntents.clearLaunchAction(targetIntent)
         pendingReminderAction.value = action

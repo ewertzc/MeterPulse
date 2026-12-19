@@ -328,6 +328,123 @@ class SevenSegmentDecoderTest {
         assertTrue("Fixture failures:\n${failures.joinToString("\n")}", failures.isEmpty())
     }
 
+    @Test
+    fun `splits rightmost 6 cleanly from fused kWh unit block to decode 007576`() {
+        // 1. Direct binary stress test: physically fuse a lower-aligned "kWh" blob directly onto
+        //    the lower-right corner of the final '6' in "007576" with a 3 px connecting bridge.
+        val digitH = 90
+        val digitW = 44
+        val stroke = 9
+        val interGap = 14
+        val padX = 28
+        val width = 460
+        val height = 160
+        val y0 = (height - digitH) / 2
+        val binary = IntArray(width * height)
+
+        var cursorX = padX
+        var lastDigitRightX = 0
+        for (ch in "007576") {
+            drawSevenSegmentMaskBinary(
+                binary = binary,
+                width = width,
+                height = height,
+                x0 = cursorX,
+                y0 = y0,
+                digitW = digitW,
+                digitH = digitH,
+                stroke = stroke,
+                gap = 0,
+                slant = 0.10f,
+                mask = digitMask(ch, hookedSeven = true),
+            )
+            lastDigitRightX = cursorX + digitW
+            cursorX += digitW + interGap
+        }
+
+        // Fuse a realistic lower-aligned "kWh" block (occupying bottom ~55 % of digit height)
+        // directly to the right edge of '6' via a bottom ink bridge so it forms 1 connected blob.
+        val unitTop = y0 + (digitH * 0.48f).roundToInt()
+        val unitBottom = y0 + digitH
+        for (y in (unitBottom - 12) until unitBottom) {
+            for (x in (lastDigitRightX - 6)..(lastDigitRightX + 6)) {
+                binary[y * width + x] = 1
+            }
+        }
+        // "k", "W", "h" strokes touching at the base
+        val unitLeft = lastDigitRightX + 3
+        for (y in unitTop until unitBottom) {
+            for (x in unitLeft until (unitLeft + 46).coerceAtMost(width - 4)) {
+                val localX = x - unitLeft
+                val isStem = localX in 0..5 || localX in 14..19 || localX in 26..31 || localX in 38..43
+                val isBottomBar = y >= unitBottom - 7
+                if (isStem || isBottomBar) {
+                    binary[y * width + x] = 1
+                }
+            }
+        }
+
+        val decoded = SevenSegmentDecoder.decode(binary, width, height, minDigits = 3)
+        assertNotNull("Fused 6kWh blob must split cleanly into 6 digits", decoded)
+        assertEquals("007576", decoded!!.text)
+        assertEquals(6, decoded.digits.size)
+
+        // 2. Full LcdOcrPreprocessor pipeline with tight 3 px gap between '6' and 'kWh':
+        //    low-horizontal-dilation segmentationBinaryPixels + split fallback yields 007576.
+        val argb = renderRealisticSyntheticMeterRoi(
+            digits = "007576",
+            width = 480,
+            height = 160,
+            slant = 0.10f,
+            hookedSeven = true,
+            includeTopBezelBar = true,
+            includeLeftObis = true,
+            includeRightUnit = true,
+        )
+        val processed = LcdOcrPreprocessor.preprocessPixels(
+            sourcePixels = argb,
+            srcWidth = 480,
+            srcHeight = 160,
+            profile = LcdPreprocessProfile.MILD,
+        )
+        val segDecoded = SevenSegmentDecoder.decode(
+            binaryPixels = processed.segmentationBinaryPixels,
+            width = processed.contentWidth,
+            height = processed.contentHeight,
+            minDigits = 3,
+        )
+        assertNotNull("Expected full-pipeline decode for 007576", segDecoded)
+        assertEquals("007576", segDecoded!!.text)
+    }
+
+    @Test
+    fun `never misclassifies leftmost 0 with partially faint lower-left and bottom strokes as 7`() {
+        val (binary, width, height) = renderSequenceBinary(
+            digits = "007576",
+            slant = 0.10f,
+            hookedSeven = true,
+            segmentGapPx = 0,
+        )
+
+        // Simulate partial contrast drop / thin erosion on the leftmost '0' lower-left ('e') and
+        // bottom ('d') segments (~50 % of pixels missing in lower-left & bottom of digit 0),
+        // which previously caused bitmask fallback to European hooked '7' ("707576").
+        val digitH = 92
+        val y0 = (height - digitH) / 2
+        val firstDigitX0 = 36
+        for (y in (y0 + digitH / 2 + 4) until (y0 + digitH)) {
+            for (x in (firstDigitX0 - 6) until (firstDigitX0 + 36)) {
+                if (x in 0 until width && y in 0 until height && ((x + y) % 2 == 0)) {
+                    binary[y * width + x] = 0
+                }
+            }
+        }
+
+        val decoded = SevenSegmentDecoder.decode(binary, width, height, minDigits = 3)
+        assertNotNull("Faint leftmost '0' must still decode cleanly as 007576", decoded)
+        assertEquals("007576", decoded!!.text)
+    }
+
     // --- Synthetic 7-segment LCD test renderers ---
 
     private fun renderSequenceBinary(

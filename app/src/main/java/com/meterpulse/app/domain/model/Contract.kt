@@ -66,4 +66,15 @@ data class TariffPeriod(
 data class ContractWithPeriods(
     val contract: Contract,
     val tariffPeriods: List<TariffPeriod>,
-)
+) {
+    /**
+     * A contract is considered expired / past as of [asOfDate] when it is explicitly marked
+     * inactive (`isActive == false`) or when it has at least one tariff period and every period
+     * ended strictly before [asOfDate].
+     */
+    fun isExpired(asOfDate: LocalDate): Boolean =
+        !contract.isActive ||
+            (tariffPeriods.isNotEmpty() && tariffPeriods.all { period ->
+                period.validUntil != null && period.validUntil.isBefore(asOfDate)
+            })
+}

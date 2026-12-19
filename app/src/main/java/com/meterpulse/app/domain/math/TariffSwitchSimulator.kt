@@ -282,6 +282,8 @@ object TariffSwitchSimulator {
                 OngoingCostOutcome(netCostEur = annualBase.subtract(creditEur), gasThermalKwh = null)
             }
 
+            MeterType.BALCONY_SOLAR -> null
+
             MeterType.GAS -> {
                 val rateCt = workPriceCtPerKwh ?: return null
                 val z = gasZFactor ?: return null

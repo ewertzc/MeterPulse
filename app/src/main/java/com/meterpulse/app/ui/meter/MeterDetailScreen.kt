@@ -31,6 +31,7 @@ import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.Description
 import androidx.compose.material.icons.rounded.Edit
 import androidx.compose.material.icons.rounded.PhotoCamera
+import androidx.compose.material.icons.rounded.QrCode2
 import androidx.compose.material.icons.rounded.SwapHoriz
 import androidx.compose.material.icons.rounded.Verified
 import androidx.compose.material3.AlertDialog
@@ -68,6 +69,7 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextOverflow
@@ -75,7 +77,11 @@ import androidx.compose.ui.unit.dp
 import androidx.hilt.lifecycle.viewmodel.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.meterpulse.app.R
+import com.meterpulse.app.domain.math.BalconySolarSummary
 import com.meterpulse.app.domain.math.InstallationDateError
+import com.meterpulse.app.domain.math.SavingsRateSource
+import com.meterpulse.app.domain.model.MeasurementUnit
+import com.meterpulse.app.domain.model.Meter
 import com.meterpulse.app.domain.model.MeterType
 import com.meterpulse.app.domain.model.MeterWithRegisters
 import com.meterpulse.app.domain.model.ReadingKind
@@ -87,6 +93,7 @@ import com.meterpulse.app.ui.components.MediumSemanticBadge
 import com.meterpulse.app.ui.components.MeterPulseCard
 import com.meterpulse.app.ui.components.OutlierPreSaveConfirmationDialog
 import com.meterpulse.app.ui.components.PlausibilityFindingsBanner
+import com.meterpulse.app.ui.components.PrepaymentRecommendationLine
 import com.meterpulse.app.ui.ocr.ProofPhotoViewerDialog
 import com.meterpulse.app.ui.theme.MeterPulseThemeTokens
 import com.meterpulse.app.ui.theme.withTabularNumerals
@@ -98,6 +105,7 @@ fun MeterDetailScreen(
     onBack: () -> Unit,
     onQuickReadClick: (meterId: Long) -> Unit,
     onReplacedWithNewMeter: (newMeterId: Long) -> Unit,
+    onExportQrLabel: (Meter) -> Unit = {},
     viewModel: MeterDetailViewModel = hiltViewModel(),
 ) {
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
@@ -143,6 +151,15 @@ fun MeterDetailScreen(
                 },
                 actions = {
                     if (meterWithRegisters != null && meterWithRegisters.meter.isActive) {
+                        IconButton(
+                            onClick = { onExportQrLabel(meterWithRegisters.meter) },
+                            modifier = Modifier.defaultMinSize(minWidth = 48.dp, minHeight = 48.dp),
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.QrCode2,
+                                contentDescription = stringResource(R.string.qr_label_single_action_cd),
+                            )
+                        }
                         IconButton(
                             onClick = viewModel::openEditMeterSheet,
                             modifier = Modifier.defaultMinSize(minWidth = 48.dp, minHeight = 48.dp),
@@ -248,6 +265,20 @@ fun MeterDetailScreen(
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                             )
+                        }
+
+                        uiState.balconySolarSummary?.let { solarSummary ->
+                            HorizontalDivider(
+                                color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f),
+                            )
+                            BalconySolarDetailSummaryBlock(summary = solarSummary)
+                        }
+
+                        uiState.prepaymentRecommendation?.let { recommendation ->
+                            HorizontalDivider(
+                                color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f),
+                            )
+                            PrepaymentRecommendationLine(recommendation = recommendation)
                         }
 
                         if (meter.isActive) {
@@ -432,6 +463,159 @@ fun MeterDetailScreen(
                 captionTitle = GermanNumberFormat.formatReading(item.reading.value, item.register.unit),
                 captionSubtitle = GermanNumberFormat.formatDate(item.reading.readingDate),
                 onDismiss = { viewingPhotoItem = null },
+            )
+        }
+    }
+}
+
+@Composable
+private fun BalconySolarDetailSummaryBlock(
+    summary: BalconySolarSummary,
+) {
+    val pair = MeterPulseThemeTokens.semanticColors.pvFeedIn
+    val perDaySuffix = stringResource(R.string.unit_per_day)
+
+    Column(
+        modifier = Modifier.fillMaxWidth(),
+        verticalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        Text(
+            text = stringResource(R.string.balcony_solar_detail_section_title),
+            style = MaterialTheme.typography.titleSmall,
+            color = MaterialTheme.colorScheme.onSurface,
+        )
+
+        if (summary.coveredDays <= 0L) {
+            Text(
+                text = stringResource(R.string.balcony_solar_detail_no_readings),
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+            return
+        }
+
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            Surface(
+                modifier = Modifier.weight(1f),
+                shape = RoundedCornerShape(14.dp),
+                color = MaterialTheme.colorScheme.surfaceContainer,
+            ) {
+                Column(
+                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+                    verticalArrangement = Arrangement.spacedBy(2.dp),
+                ) {
+                    Text(
+                        text = stringResource(
+                            if (summary.isCurrentCalendarYear) {
+                                R.string.balcony_solar_detail_generation_ytd
+                            } else {
+                                R.string.balcony_solar_detail_generation_total
+                            },
+                        ),
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                    Text(
+                        text = GermanNumberFormat.formatReading(
+                            value = summary.periodGenerationKwh,
+                            unit = MeasurementUnit.KWH,
+                            maxFractionDigits = 1,
+                        ),
+                        style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.SemiBold).withTabularNumerals(),
+                        color = MaterialTheme.colorScheme.onSurface,
+                        maxLines = 1,
+                    )
+                    val subParts = buildList {
+                        summary.dailyAverageKwh?.let { avg ->
+                            add(GermanNumberFormat.formatDailyAverage(avg, MeasurementUnit.KWH, perDaySuffix))
+                        }
+                        summary.projectedAnnualGenerationKwh?.let { proj ->
+                            add(
+                                stringResource(
+                                    R.string.balcony_solar_meta_projected_year,
+                                    GermanNumberFormat.formatReading(proj, MeasurementUnit.KWH, maxFractionDigits = 0),
+                                ),
+                            )
+                        }
+                    }
+                    if (subParts.isNotEmpty()) {
+                        Text(
+                            text = subParts.joinToString(" · "),
+                            style = MaterialTheme.typography.labelSmall.withTabularNumerals(),
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            maxLines = 2,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    }
+                }
+            }
+
+            if (summary.periodSavingsEur != null) {
+                Surface(
+                    modifier = Modifier.weight(1f),
+                    shape = RoundedCornerShape(14.dp),
+                    color = pair.container,
+                ) {
+                    Column(
+                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+                        verticalArrangement = Arrangement.spacedBy(2.dp),
+                    ) {
+                        Text(
+                            text = stringResource(R.string.balcony_solar_detail_savings_label),
+                            style = MaterialTheme.typography.labelSmall,
+                            color = pair.accent,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                        val formattedSavings = GermanNumberFormat.formatCurrency(summary.periodSavingsEur)
+                        Text(
+                            text = stringResource(
+                                if (summary.isEstimatedViaElectricityTariff) {
+                                    R.string.balcony_solar_saved_badge_estimated
+                                } else {
+                                    R.string.balcony_solar_saved_badge_custom
+                                },
+                                formattedSavings,
+                            ),
+                            style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.SemiBold).withTabularNumerals(),
+                            color = pair.accent,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                        summary.projectedAnnualSavingsEur?.let { projSavings ->
+                            val projFormatted = GermanNumberFormat.formatCurrency(projSavings)
+                            Text(
+                                text = stringResource(R.string.balcony_solar_meta_projected_year, projFormatted),
+                                style = MaterialTheme.typography.labelSmall.withTabularNumerals(),
+                                color = pair.accent.copy(alpha = 0.85f),
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                        }
+                    }
+                }
+            }
+        }
+
+        val rateNote = when (summary.rateSource) {
+            SavingsRateSource.AUTO_ELECTRICITY_RATE -> summary.effectiveRateCtPerKwh?.let { rate ->
+                stringResource(R.string.balcony_solar_rate_auto_short, GermanNumberFormat.formatCtPerKwh(rate))
+            }
+            SavingsRateSource.CUSTOM_RATE -> summary.effectiveRateCtPerKwh?.let { rate ->
+                stringResource(R.string.balcony_solar_rate_custom_short, GermanNumberFormat.formatCtPerKwh(rate))
+            }
+            SavingsRateSource.NONE -> stringResource(R.string.balcony_solar_rate_none_short)
+        }
+        if (rateNote != null) {
+            Text(
+                text = rateNote,
+                style = MaterialTheme.typography.bodySmall.withTabularNumerals(),
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
         }
     }
@@ -1023,9 +1207,15 @@ private fun MeterReplacementWizardSheet(
                 style = MaterialTheme.typography.titleSmall,
             )
 
-            val compatibleTypes = MeterType.entries.filter {
-                it.primaryMedium == oldMeter.meter.meterType.primaryMedium ||
-                    (oldMeter.meter.meterType.primaryMedium.name.startsWith("ELECTRICITY") && it == MeterType.PV_FEED_IN_ONLY)
+            val compatibleTypes = if (oldMeter.meter.meterType.isBalconySolar) {
+                listOf(MeterType.BALCONY_SOLAR)
+            } else {
+                MeterType.entries.filter {
+                    !it.isBalconySolar && (
+                        it.primaryMedium == oldMeter.meter.meterType.primaryMedium ||
+                            (oldMeter.meter.meterType.primaryMedium.name.startsWith("ELECTRICITY") && it == MeterType.PV_FEED_IN_ONLY)
+                        )
+                }
             }
             if (compatibleTypes.size > 1) {
                 FlowRow(

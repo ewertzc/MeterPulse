@@ -20,15 +20,34 @@ data class OutlierConfig(
     val unusuallyHighMultiplier: BigDecimal = BigDecimal("1.50"),
     val extremeJumpMultiplier: BigDecimal = BigDecimal("3.00"),
     val minDailyFloorElectricityKwh: BigDecimal = BigDecimal("2.0"),
+    val minDailyFloorBalconySolarKwh: BigDecimal = BigDecimal("5.0"),
     val minDailyFloorGasM3: BigDecimal = BigDecimal("0.8"),
     val minDailyFloorHeatKwh: BigDecimal = BigDecimal("3.0"),
     val minDailyFloorWaterM3: BigDecimal = BigDecimal("0.15"),
+    /**
+     * Absolute excess kWh above expected interval consumption required before flagging an
+     * electricity outlier, so single EV full charges (e.g. 60–80 kWh) over short intervals
+     * do not trigger false alarms while real typos/jumps remain reliably caught.
+     */
+    val minExcessIntervalElectricityKwh: BigDecimal = BigDecimal("100.0"),
+    /**
+     * Absolute excess kWh above expected interval generation required before flagging a balcony
+     * solar outlier, preventing false alarms when sunny days follow cloudy/rainy weeks.
+     */
+    val minExcessIntervalBalconySolarKwh: BigDecimal = BigDecimal("20.0"),
 ) {
-    fun minDailyFloorFor(role: RegisterRole): BigDecimal = when (role.medium) {
-        UtilityMedium.ELECTRICITY, UtilityMedium.PV_FEED_IN -> minDailyFloorElectricityKwh
-        UtilityMedium.GAS -> minDailyFloorGasM3
-        UtilityMedium.HEAT -> minDailyFloorHeatKwh
-        UtilityMedium.WATER -> minDailyFloorWaterM3
+    fun minDailyFloorFor(role: RegisterRole): BigDecimal = when {
+        role == RegisterRole.SOLAR_GENERATION -> minDailyFloorBalconySolarKwh
+        role.medium == UtilityMedium.ELECTRICITY || role.medium == UtilityMedium.PV_FEED_IN -> minDailyFloorElectricityKwh
+        role.medium == UtilityMedium.GAS -> minDailyFloorGasM3
+        role.medium == UtilityMedium.HEAT -> minDailyFloorHeatKwh
+        else -> minDailyFloorWaterM3
+    }
+
+    fun minExcessIntervalFor(role: RegisterRole): BigDecimal? = when {
+        role == RegisterRole.SOLAR_GENERATION -> minExcessIntervalBalconySolarKwh
+        role.medium == UtilityMedium.ELECTRICITY -> minExcessIntervalElectricityKwh
+        else -> null
     }
 }
 
@@ -129,6 +148,8 @@ object ConsumptionOutlierDetector {
 
         return classifyRateAgainstBaseline(
             candidateDailyExact = candidateDailyExact,
+            intervalDeltaExact = step.delta,
+            intervalDays = days,
             historicalDailyRates = historicalRates,
             registerRole = registerRole,
             config = config,
@@ -168,6 +189,8 @@ object ConsumptionOutlierDetector {
 
         return classifyRateAgainstBaseline(
             candidateDailyExact = latestDailyExact,
+            intervalDeltaExact = latest.exactDelta,
+            intervalDays = latest.totalDays,
             historicalDailyRates = historicalRates,
             registerRole = registerRole,
             config = config,
@@ -207,6 +230,8 @@ object ConsumptionOutlierDetector {
 
     private fun classifyRateAgainstBaseline(
         candidateDailyExact: BigDecimal,
+        intervalDeltaExact: BigDecimal,
+        intervalDays: Long,
         historicalDailyRates: List<BigDecimal>,
         registerRole: RegisterRole,
         config: OutlierConfig,
@@ -217,6 +242,13 @@ object ConsumptionOutlierDetector {
 
         val minFloor = config.minDailyFloorFor(registerRole)
         if (candidateDailyExact <= minFloor) return null
+
+        val minExcess = config.minExcessIntervalFor(registerRole)
+        if (minExcess != null) {
+            val expectedInterval = medianExact.multiply(BigDecimal.valueOf(intervalDays))
+            val excess = intervalDeltaExact.subtract(expectedInterval)
+            if (excess <= minExcess) return null
+        }
 
         val ratioExact = candidateDailyExact.divide(
             medianExact,

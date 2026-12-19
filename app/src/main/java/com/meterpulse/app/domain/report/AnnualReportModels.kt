@@ -65,6 +65,9 @@ data class AnnualReportMeterSection(
     val prepaymentsEur: BigDecimal?,
     val balanceEur: BigDecimal?,
     val readingRows: List<AnnualReportReadingRow>,
+    val solarSavingsEur: BigDecimal? = null,
+    val solarSavingsEstimated: Boolean = false,
+    val solarSavingsRateCtPerKwh: BigDecimal? = null,
 )
 
 data class AnnualReportMediumShare(
@@ -85,6 +88,7 @@ data class AnnualReportData(
     val meterSections: List<AnnualReportMeterSection>,
     val availableYears: List<Int>,
     val suggestedFileName: String,
+    val totalSolarSavingsEur: BigDecimal? = null,
 ) {
     val hasDistinctMeterPeriods: Boolean
         get() = meterSections.map { it.effectivePeriodRange }.distinct().size > 1

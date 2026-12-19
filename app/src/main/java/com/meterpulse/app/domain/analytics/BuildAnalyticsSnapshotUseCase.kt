@@ -1,5 +1,6 @@
 package com.meterpulse.app.domain.analytics
 
+import com.meterpulse.app.domain.math.BalconySolarSavingsCalculator
 import com.meterpulse.app.domain.math.BonusAllocationMode
 import com.meterpulse.app.domain.math.ConsumptionInterpolator
 import com.meterpulse.app.domain.math.ConsumptionTimeline
@@ -32,6 +33,14 @@ object BuildAnalyticsSnapshotUseCase {
     private const val MIN_QUARTERLY_BUCKET_COUNT = 4
     private const val MAX_QUARTERLY_BUCKET_COUNT = 8
     private const val MAX_YEARLY_BUCKET_COUNT = 10
+
+    private const val MIN_YOY_DAYS_MONTHLY = 7L
+    private const val MIN_YOY_DAYS_QUARTERLY = 30L
+    private const val MIN_YOY_DAYS_YEARLY = 60L
+
+    private const val MIN_STAT_DAYS_MONTHLY = 24L
+    private const val MIN_STAT_DAYS_QUARTERLY = 72L
+    private const val MIN_STAT_DAYS_YEARLY = 290L
 
     fun build(
         allMeters: List<MeterWithRegisters>,
@@ -82,6 +91,8 @@ object BuildAnalyticsSnapshotUseCase {
             )
         }
 
+        val utilityMeters = activeMeters.filter { !it.meter.meterType.isBalconySolar }
+
         val filterOptions = buildList {
             activeMeters.forEach { mwr ->
                 add(
@@ -94,7 +105,7 @@ object BuildAnalyticsSnapshotUseCase {
                     ),
                 )
             }
-            if (activeMeters.size >= 2) {
+            if (utilityMeters.size >= 2) {
                 add(
                     AnalyticsFilterOption(
                         scope = AnalyticsScope.AllTotalCosts,
@@ -114,7 +125,7 @@ object BuildAnalyticsSnapshotUseCase {
             } else {
                 AnalyticsScope.SupplyPoint(activeMeters.first().meter.supplyPointId)
             }
-            AnalyticsScope.AllTotalCosts -> if (activeMeters.size >= 2) {
+            AnalyticsScope.AllTotalCosts -> if (utilityMeters.size >= 2) {
                 AnalyticsScope.AllTotalCosts
             } else {
                 AnalyticsScope.SupplyPoint(activeMeters.first().meter.supplyPointId)
@@ -132,8 +143,10 @@ object BuildAnalyticsSnapshotUseCase {
                 activeMeter = activeMeters.first { it.meter.supplyPointId == resolvedScope.supplyPointId },
                 filterOptions = filterOptions,
                 supplyPointMeters = metersBySupplyPoint[resolvedScope.supplyPointId].orEmpty(),
+                allMeters = allMeters,
                 readingsByRegisterId = readingsByRegisterId,
                 supplyPointContracts = contractsBySupplyPoint[resolvedScope.supplyPointId].orEmpty(),
+                allContracts = allContracts,
                 supplyPointReplacements = allReplacements.filter { it.supplyPointId == resolvedScope.supplyPointId },
                 granularity = granularity,
                 requestedMetric = requestedMetric,
@@ -141,7 +154,7 @@ object BuildAnalyticsSnapshotUseCase {
             )
 
             AnalyticsScope.AllTotalCosts -> buildForAllTotalCosts(
-                activeMeters = activeMeters,
+                activeMeters = utilityMeters,
                 filterOptions = filterOptions,
                 metersBySupplyPoint = metersBySupplyPoint,
                 readingsByRegisterId = readingsByRegisterId,
@@ -159,8 +172,10 @@ object BuildAnalyticsSnapshotUseCase {
         activeMeter: MeterWithRegisters,
         filterOptions: List<AnalyticsFilterOption>,
         supplyPointMeters: List<MeterWithRegisters>,
+        allMeters: List<MeterWithRegisters>,
         readingsByRegisterId: Map<Long, List<Reading>>,
         supplyPointContracts: List<ContractWithPeriods>,
+        allContracts: List<ContractWithPeriods>,
         supplyPointReplacements: List<MeterReplacement>,
         granularity: AnalyticsGranularity,
         requestedMetric: AnalyticsMetric,
@@ -275,7 +290,31 @@ object BuildAnalyticsSnapshotUseCase {
             )
         }
 
-        val projection = if (supplyPointContracts.isNotEmpty()) {
+        val isBalconySolar = meterType.isBalconySolar
+        val solarTimeline = if (isBalconySolar) timelinesByRole[RegisterRole.SOLAR_GENERATION] else null
+        val solarRateContext = if (isBalconySolar) {
+            BalconySolarSavingsCalculator.resolveRateContext(
+                balconySolarContracts = supplyPointContracts,
+                allMeters = allMeters,
+                allContracts = allContracts,
+                asOfDate = asOfDate,
+            )
+        } else {
+            null
+        }
+        val solarSummary = if (isBalconySolar) {
+            BalconySolarSavingsCalculator.buildSummary(
+                timeline = solarTimeline,
+                balconySolarContracts = supplyPointContracts,
+                allMeters = allMeters,
+                allContracts = allContracts,
+                asOfDate = asOfDate,
+            )
+        } else {
+            null
+        }
+
+        val projection = if (!isBalconySolar && supplyPointContracts.isNotEmpty()) {
             PrepaymentProjectionEngine.projectBillingCycle(
                 meterType = meterType,
                 timelinesByRole = timelinesByRole,
@@ -299,8 +338,109 @@ object BuildAnalyticsSnapshotUseCase {
         }
 
         val measuredCurrentResults = currentResults.map { it.second }.filter { it.coveredConsumptionDays > 0L }
+        val minPriorYearDays = minPriorYearComparisonDays(granularity)
+
+        if (isBalconySolar && requestedMetric == AnalyticsMetric.COST && solarRateContext != null) {
+            val priorCoveredDaysByIndex = mutableListOf<Long>()
+            val buckets = bucketKeys.mapIndexed { idx, key ->
+                val range = bucketRange(key)
+                val curr = BalconySolarSavingsCalculator.calculatePeriodSavings(
+                    range = range,
+                    timeline = solarTimeline,
+                    rateContext = solarRateContext,
+                )
+                val prior = BalconySolarSavingsCalculator.calculatePeriodSavings(
+                    range = bucketRange(priorYearKey(key)),
+                    timeline = solarTimeline,
+                    rateContext = solarRateContext,
+                )
+                val hasMeasured = curr.coveredDays > 0L
+                val primaryVal = if (hasMeasured && curr.hasSavings) curr.savingsEur else null
+                val dailyAvg = if (primaryVal != null && curr.coveredDays > 0L) {
+                    primaryVal
+                        .divide(
+                            BigDecimal.valueOf(curr.coveredDays),
+                            DomainMathConfig.INTERMEDIATE_SCALE,
+                            DomainMathConfig.ROUNDING_MODE,
+                        )
+                        .roundCurrency()
+                } else {
+                    null
+                }
+                val priorQualified = prior.coveredDays >= minPriorYearDays && prior.hasSavings
+                val priorVal = if (priorQualified) prior.savingsEur else null
+                priorCoveredDaysByIndex.add(if (priorQualified) prior.coveredDays else 0L)
+                AnalyticsBucketPoint(
+                    index = idx,
+                    key = key,
+                    dateRange = range,
+                    primaryValue = primaryVal,
+                    secondaryValue = null,
+                    priorYearValue = priorVal,
+                    dailyAverage = dailyAvg,
+                    htValue = null,
+                    ntValue = null,
+                    coveredDays = curr.coveredDays,
+                    totalPeriodDays = range.dayCount,
+                    costBreakdown = null,
+                    costStatus = if (curr.hasSavings) CostCalculationStatus.COMPLETE else CostCalculationStatus.NO_TARIFF_DATA,
+                )
+            }
+
+            val measuredSavingsBuckets = buckets.filter { it.hasMeasuredData }
+            val emptyState = if (measuredSavingsBuckets.isEmpty()) {
+                AnalyticsEmptyState.NO_CONTRACTS_FOR_COSTS
+            } else {
+                null
+            }
+
+            val kpis = if (emptyState == null) {
+                computeKpiSummary(
+                    buckets = buckets,
+                    priorCoveredDaysByIndex = priorCoveredDaysByIndex,
+                    granularity = granularity,
+                    isCurrency = true,
+                    projectedAnnualValue = solarSummary?.projectedAnnualSavingsEur,
+                    projectedAnnualSecondaryValue = null,
+                    prepaymentStatus = null,
+                    projectedBalanceEur = null,
+                )
+            } else {
+                null
+            }
+
+            return AnalyticsSnapshot(
+                filterOptions = filterOptions,
+                selectedScope = AnalyticsScope.SupplyPoint(supplyPointId),
+                selectedMeterId = activeMeter.meter.id,
+                selectedSupplyPointName = activeMeter.meter.name,
+                selectedMedium = meterType.primaryMedium,
+                selectedMeterType = meterType,
+                granularity = granularity,
+                requestedMetric = requestedMetric,
+                effectiveMetric = AnalyticsMetric.COST,
+                isCostOnlyScope = false,
+                primaryUnit = null,
+                secondaryUnit = null,
+                usesCurrencyPrimary = true,
+                isDualTariffSplit = false,
+                windowRange = windowRange,
+                buckets = buckets,
+                kpis = kpis,
+                pvBalance = null,
+                events = events,
+                hasPriorYearData = buckets.any { it.priorYearValue != null },
+                includedSupplyPointsInTotalCosts = 0,
+                missingContractSupplyPointNames = emptyList(),
+                emptyState = emptyState,
+                asOfDate = asOfDate,
+                savingsRateSource = solarRateContext.source,
+                effectiveSavingsRateCtPerKwh = solarRateContext.effectiveRateAtAsOfDateCtPerKwh,
+            )
+        }
 
         if (requestedMetric == AnalyticsMetric.COST) {
+            val priorCoveredDaysByIndex = mutableListOf<Long>()
             val buckets = currentResults.mapIndexed { idx, (key, res) ->
                 val priorRes = priorResults[idx]
                 val hasMeasured = res.coveredConsumptionDays > 0L
@@ -316,11 +456,9 @@ object BuildAnalyticsSnapshotUseCase {
                 } else {
                     null
                 }
-                val priorVal = if (priorRes.coveredConsumptionDays > 0L && priorRes.hasCosts) {
-                    priorRes.netCostEur
-                } else {
-                    null
-                }
+                val priorQualified = priorRes.coveredConsumptionDays >= minPriorYearDays && priorRes.hasCosts
+                val priorVal = if (priorQualified) priorRes.netCostEur else null
+                priorCoveredDaysByIndex.add(if (priorQualified) priorRes.coveredConsumptionDays else 0L)
                 AnalyticsBucketPoint(
                     index = idx,
                     key = key,
@@ -351,6 +489,8 @@ object BuildAnalyticsSnapshotUseCase {
             val kpis = if (emptyState == null) {
                 computeKpiSummary(
                     buckets = buckets,
+                    priorCoveredDaysByIndex = priorCoveredDaysByIndex,
+                    granularity = granularity,
                     isCurrency = true,
                     projectedAnnualValue = projection?.projectedNetCostEur,
                     projectedAnnualSecondaryValue = null,
@@ -406,6 +546,7 @@ object BuildAnalyticsSnapshotUseCase {
 
         val isDualTariff = meterType == MeterType.ELECTRICITY_DUAL_HT_NT
 
+        val priorCoveredDaysByIndex = mutableListOf<Long>()
         val buckets = currentResults.mapIndexed { idx, (key, res) ->
             val priorRes = priorResults[idx]
             val hasMeasured = res.coveredConsumptionDays > 0L
@@ -442,13 +583,14 @@ object BuildAnalyticsSnapshotUseCase {
                 null
             }
 
-            val priorVal: BigDecimal? = if (priorRes.coveredConsumptionDays <= 0L) {
+            val priorVal: BigDecimal? = if (priorRes.coveredConsumptionDays < minPriorYearDays) {
                 null
             } else if (useGasKwhAsPrimary) {
                 priorRes.gasThermalKwh
             } else {
                 priorRes.totalRawConsumption
             }
+            priorCoveredDaysByIndex.add(if (priorVal != null) priorRes.coveredConsumptionDays else 0L)
 
             val htVal = if (isDualTariff && hasMeasured) {
                 (res.rawConsumptionByRole[RegisterRole.HIGH_TARIFF_HT] ?: BigDecimal.ZERO).roundReading()
@@ -478,14 +620,20 @@ object BuildAnalyticsSnapshotUseCase {
             )
         }
 
-        val (projectedPrimary, projectedSecondary) = extractProjectedConsumption(
-            meterType = meterType,
-            projection = projection,
-            useGasKwhAsPrimary = useGasKwhAsPrimary,
-        )
+        val (projectedPrimary, projectedSecondary) = if (isBalconySolar) {
+            solarSummary?.projectedAnnualGenerationKwh to null
+        } else {
+            extractProjectedConsumption(
+                meterType = meterType,
+                projection = projection,
+                useGasKwhAsPrimary = useGasKwhAsPrimary,
+            )
+        }
 
         val kpis = computeKpiSummary(
             buckets = buckets,
+            priorCoveredDaysByIndex = priorCoveredDaysByIndex,
+            granularity = granularity,
             isCurrency = false,
             projectedAnnualValue = projectedPrimary,
             projectedAnnualSecondaryValue = projectedSecondary,
@@ -518,6 +666,8 @@ object BuildAnalyticsSnapshotUseCase {
             missingContractSupplyPointNames = emptyList(),
             emptyState = null,
             asOfDate = asOfDate,
+            savingsRateSource = solarRateContext?.source,
+            effectiveSavingsRateCtPerKwh = solarRateContext?.effectiveRateAtAsOfDateCtPerKwh,
         )
     }
 
@@ -636,6 +786,8 @@ object BuildAnalyticsSnapshotUseCase {
             }
         }
 
+        val minPriorYearDays = minPriorYearComparisonDays(granularity)
+        val priorCoveredDaysByIndex = mutableListOf<Long>()
         val buckets = bucketKeys.mapIndexed { idx, key ->
             val range = bucketRange(key)
             var energySum = BigDecimal.ZERO
@@ -649,6 +801,7 @@ object BuildAnalyticsSnapshotUseCase {
 
             var priorNetSum = BigDecimal.ZERO
             var hasPriorCost = false
+            var priorMaxCoveredDays = 0L
 
             for (active in activeMeters) {
                 val spId = active.meter.supplyPointId
@@ -667,6 +820,7 @@ object BuildAnalyticsSnapshotUseCase {
                 val prior = priorResultsBySp.getValue(spId)[idx]
                 if (prior.coveredConsumptionDays > 0L && prior.hasCosts) {
                     hasPriorCost = true
+                    priorMaxCoveredDays = maxOf(priorMaxCoveredDays, prior.coveredConsumptionDays)
                     priorNetSum = priorNetSum.add(prior.netCostEur ?: BigDecimal.ZERO)
                 }
             }
@@ -684,13 +838,16 @@ object BuildAnalyticsSnapshotUseCase {
                 null
             }
 
+            val priorQualified = hasPriorCost && priorMaxCoveredDays >= minPriorYearDays
+            priorCoveredDaysByIndex.add(if (priorQualified) priorMaxCoveredDays else 0L)
+
             AnalyticsBucketPoint(
                 index = idx,
                 key = key,
                 dateRange = range,
                 primaryValue = primaryVal,
                 secondaryValue = null,
-                priorYearValue = if (hasPriorCost) priorNetSum.roundCurrency() else null,
+                priorYearValue = if (priorQualified) priorNetSum.roundCurrency() else null,
                 dailyAverage = dailyAvg,
                 coveredDays = maxCoveredDays,
                 totalPeriodDays = range.dayCount,
@@ -762,6 +919,8 @@ object BuildAnalyticsSnapshotUseCase {
         val kpis = if (emptyState == null) {
             computeKpiSummary(
                 buckets = buckets,
+                priorCoveredDaysByIndex = priorCoveredDaysByIndex,
+                granularity = granularity,
                 isCurrency = true,
                 projectedAnnualValue = totalProjectedAnnualNet,
                 projectedAnnualSecondaryValue = null,
@@ -802,14 +961,15 @@ object BuildAnalyticsSnapshotUseCase {
 
     private fun computeKpiSummary(
         buckets: List<AnalyticsBucketPoint>,
+        priorCoveredDaysByIndex: List<Long>,
+        granularity: AnalyticsGranularity,
         isCurrency: Boolean,
         projectedAnnualValue: BigDecimal?,
         projectedAnnualSecondaryValue: BigDecimal?,
         prepaymentStatus: PrepaymentTrafficLight?,
         projectedBalanceEur: BigDecimal?,
     ): AnalyticsKpiSummary {
-        // Strictly restrict Ø/Periode, Min-Periode, and Max-Periode to buckets with actual measured data
-        // (coveredDays > 0 && primaryValue != null) so leading/empty buckets never skew averages or force Min = 0.
+        // Strictly restrict totals to buckets with actual measured data (coveredDays > 0 && primaryValue != null).
         val measured = buckets.filter { it.hasMeasuredData }
         val totalExact = measured.fold(BigDecimal.ZERO) { acc, b -> acc.add(b.primaryValue!!) }
         val totalRounded = if (isCurrency) totalExact.roundCurrency() else totalExact.roundReading()
@@ -821,9 +981,18 @@ object BuildAnalyticsSnapshotUseCase {
             null
         }
 
-        val avgPerBucket = if (measured.isNotEmpty()) {
-            val rawAvg = totalExact.divide(
-                BigDecimal.valueOf(measured.size.toLong()),
+        // Exclude incomplete partial periods (< ~80% coverage: <24d monthly, <72d quarterly,
+        // <290d yearly — e.g. a partial onboarding year or mid-month December) from Ø/Periode,
+        // Min, and Max whenever at least one sufficiently complete bucket exists.
+        // Fall back to all measured buckets only when no bucket reaches the threshold.
+        val minStatDays = minStatisticalBucketDays(granularity)
+        val qualifiedStatsBuckets = measured.filter { it.coveredDays >= minStatDays }
+        val statsBuckets = qualifiedStatsBuckets.ifEmpty { measured }
+        val statsTotalExact = statsBuckets.fold(BigDecimal.ZERO) { acc, b -> acc.add(b.primaryValue!!) }
+
+        val avgPerBucket = if (statsBuckets.isNotEmpty()) {
+            val rawAvg = statsTotalExact.divide(
+                BigDecimal.valueOf(statsBuckets.size.toLong()),
                 DomainMathConfig.INTERMEDIATE_SCALE,
                 DomainMathConfig.ROUNDING_MODE,
             )
@@ -844,23 +1013,48 @@ object BuildAnalyticsSnapshotUseCase {
             null
         }
 
-        val minBucket = measured.minByOrNull { it.primaryValue!! }
-        val maxBucket = measured.maxByOrNull { it.primaryValue!! }
+        val minBucket = statsBuckets.minByOrNull { it.primaryValue!! }
+        val maxBucket = statsBuckets.maxByOrNull { it.primaryValue!! }
 
         val htValues = measured.mapNotNull { it.htValue }
         val ntValues = measured.mapNotNull { it.ntValue }
         val htTotal = if (htValues.isNotEmpty()) htValues.fold(BigDecimal.ZERO) { a, v -> a.add(v) }.roundReading() else null
         val ntTotal = if (ntValues.isNotEmpty()) ntValues.fold(BigDecimal.ZERO) { a, v -> a.add(v) }.roundReading() else null
 
-        val comparable = measured.filter { it.priorYearValue != null }
+        // Fair year-over-year comparison:
+        // Require reliable minimum day coverage on both sides of each (current, prior) pair, and
+        // normalize each prior bucket to current.coveredDays so partial current periods or leap-year
+        // day differences compare like-for-like without seasonal distortion.
+        val minYoYDays = minPriorYearComparisonDays(granularity)
+        val comparable = measured.filter { bucket ->
+            val priorDays = priorCoveredDaysByIndex.getOrElse(bucket.index) { 0L }
+            bucket.priorYearValue != null &&
+                bucket.coveredDays >= minYoYDays &&
+                priorDays >= minYoYDays
+        }
         val currentComparableExact = comparable.fold(BigDecimal.ZERO) { acc, b -> acc.add(b.primaryValue!!) }
-        val priorComparableExact = comparable.fold(BigDecimal.ZERO) { acc, b -> acc.add(b.priorYearValue!!) }
-        val priorDeltaPercent = if (comparable.isNotEmpty() && priorComparableExact > BigDecimal.ZERO) {
+        val priorComparableNormalizedExact = comparable.fold(BigDecimal.ZERO) { acc, b ->
+            val priorVal = b.priorYearValue!!
+            val priorDays = priorCoveredDaysByIndex[b.index]
+            val normalizedPrior = if (b.coveredDays == priorDays) {
+                priorVal
+            } else {
+                priorVal
+                    .multiply(BigDecimal.valueOf(b.coveredDays))
+                    .divide(
+                        BigDecimal.valueOf(priorDays),
+                        DomainMathConfig.INTERMEDIATE_SCALE,
+                        DomainMathConfig.ROUNDING_MODE,
+                    )
+            }
+            acc.add(normalizedPrior)
+        }
+        val priorDeltaPercent = if (comparable.isNotEmpty() && priorComparableNormalizedExact > BigDecimal.ZERO) {
             currentComparableExact
-                .subtract(priorComparableExact)
+                .subtract(priorComparableNormalizedExact)
                 .multiply(DomainMathConfig.HUNDRED)
                 .divide(
-                    priorComparableExact,
+                    priorComparableNormalizedExact,
                     DomainMathConfig.INTERMEDIATE_SCALE,
                     DomainMathConfig.ROUNDING_MODE,
                 )
@@ -873,7 +1067,7 @@ object BuildAnalyticsSnapshotUseCase {
             totalValue = totalRounded,
             secondaryTotalValue = secondaryTotal,
             averagePerBucket = avgPerBucket,
-            measuredBucketCount = measured.size,
+            measuredBucketCount = statsBuckets.size,
             dailyAverage = dailyAverage,
             totalCoveredDays = totalCoveredDays,
             minBucket = minBucket,
@@ -881,7 +1075,7 @@ object BuildAnalyticsSnapshotUseCase {
             htTotalValue = htTotal,
             ntTotalValue = ntTotal,
             priorYearComparableTotal = if (comparable.isNotEmpty()) {
-                if (isCurrency) priorComparableExact.roundCurrency() else priorComparableExact.roundReading()
+                if (isCurrency) priorComparableNormalizedExact.roundCurrency() else priorComparableNormalizedExact.roundReading()
             } else {
                 null
             },
@@ -897,6 +1091,18 @@ object BuildAnalyticsSnapshotUseCase {
             prepaymentStatus = prepaymentStatus,
             projectedBalanceEur = projectedBalanceEur,
         )
+    }
+
+    private fun minPriorYearComparisonDays(granularity: AnalyticsGranularity): Long = when (granularity) {
+        AnalyticsGranularity.MONTHLY -> MIN_YOY_DAYS_MONTHLY
+        AnalyticsGranularity.QUARTERLY -> MIN_YOY_DAYS_QUARTERLY
+        AnalyticsGranularity.YEARLY -> MIN_YOY_DAYS_YEARLY
+    }
+
+    private fun minStatisticalBucketDays(granularity: AnalyticsGranularity): Long = when (granularity) {
+        AnalyticsGranularity.MONTHLY -> MIN_STAT_DAYS_MONTHLY
+        AnalyticsGranularity.QUARTERLY -> MIN_STAT_DAYS_QUARTERLY
+        AnalyticsGranularity.YEARLY -> MIN_STAT_DAYS_YEARLY
     }
 
     private fun buildPvBalanceSummary(
@@ -1007,15 +1213,15 @@ object BuildAnalyticsSnapshotUseCase {
             events.add(
                 AnalyticsTimelineEvent.MeterReplacementEvent(
                     date = eventDate,
-                    oldMeterName = meterNameById[replacement.oldMeterId] ?: "Alter Zähler",
-                    newMeterName = meterNameById[replacement.newMeterId] ?: "Neuer Zähler",
+                    oldMeterName = meterNameById[replacement.oldMeterId],
+                    newMeterName = meterNameById[replacement.newMeterId],
                     note = replacement.note?.trim()?.takeIf { it.isNotEmpty() },
                 ),
             )
         }
 
         for (cwp in contracts) {
-            val spName = supplyPointNameById[cwp.contract.supplyPointId] ?: "Zählpunkt"
+            val spName = supplyPointNameById[cwp.contract.supplyPointId]
             for (period in cwp.tariffPeriods) {
                 if (windowRange.contains(period.validFrom)) {
                     events.add(
@@ -1030,7 +1236,25 @@ object BuildAnalyticsSnapshotUseCase {
             }
         }
 
-        return events.sortedWith(compareBy<AnalyticsTimelineEvent>({ it.date }, { it.title }))
+        return events.sortedWith(
+            compareBy<AnalyticsTimelineEvent>(
+                { it.date },
+                { event ->
+                    when (event) {
+                        is AnalyticsTimelineEvent.MeterReplacementEvent -> 0
+                        is AnalyticsTimelineEvent.TariffChangeEvent -> 1
+                        is AnalyticsTimelineEvent.ReadingNote -> 2
+                    }
+                },
+                { event ->
+                    when (event) {
+                        is AnalyticsTimelineEvent.MeterReplacementEvent -> event.newMeterName.orEmpty()
+                        is AnalyticsTimelineEvent.TariffChangeEvent -> event.providerName
+                        is AnalyticsTimelineEvent.ReadingNote -> event.meterName
+                    }
+                },
+            ),
+        )
     }
 
     private fun resolveBucketKeys(
@@ -1153,6 +1377,10 @@ object BuildAnalyticsSnapshotUseCase {
 
             MeterType.PV_FEED_IN_ONLY -> {
                 (byRole[RegisterRole.PV_FEED_IN] ?: BigDecimal.ZERO).roundReading() to null
+            }
+
+            MeterType.BALCONY_SOLAR -> {
+                (byRole[RegisterRole.SOLAR_GENERATION] ?: BigDecimal.ZERO).roundReading() to null
             }
 
             MeterType.GAS -> {

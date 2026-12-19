@@ -54,6 +54,7 @@ fun MeterType.labelRes(): Int = when (this) {
     MeterType.ELECTRICITY_DUAL_HT_NT -> R.string.meter_type_electricity_dual
     MeterType.ELECTRICITY_BIDIRECTIONAL_PV -> R.string.meter_type_electricity_pv
     MeterType.PV_FEED_IN_ONLY -> R.string.meter_type_pv_only
+    MeterType.BALCONY_SOLAR -> R.string.meter_type_balcony_solar
     MeterType.GAS -> R.string.meter_type_gas
     MeterType.HEAT_KWH -> R.string.meter_type_heat
     MeterType.WATER_COLD -> R.string.meter_type_water_cold
@@ -68,6 +69,7 @@ fun RegisterRole.labelRes(): Int = when (this) {
     RegisterRole.LOW_TARIFF_NT -> R.string.register_role_nt
     RegisterRole.GRID_IMPORT -> R.string.register_role_grid_import
     RegisterRole.PV_FEED_IN -> R.string.register_role_pv_feed_in
+    RegisterRole.SOLAR_GENERATION -> R.string.register_role_solar_generation
     RegisterRole.GAS_VOLUME -> R.string.register_role_gas_volume
     RegisterRole.HEAT_ENERGY -> R.string.register_role_heat_energy
     RegisterRole.WATER_VOLUME -> R.string.register_role_water_volume
@@ -80,6 +82,7 @@ fun RegisterRole.shortLabelRes(): Int = when (this) {
     RegisterRole.LOW_TARIFF_NT -> R.string.register_role_short_nt
     RegisterRole.GRID_IMPORT -> R.string.register_role_short_import
     RegisterRole.PV_FEED_IN -> R.string.register_role_short_feed_in
+    RegisterRole.SOLAR_GENERATION -> R.string.register_role_short_solar
     RegisterRole.GAS_VOLUME -> R.string.register_role_short_gas
     RegisterRole.HEAT_ENERGY -> R.string.register_role_short_heat
     RegisterRole.WATER_VOLUME -> R.string.register_role_short_water

@@ -69,10 +69,10 @@ class ConsumptionOutlierDetectorTest {
         )
         assertNull(normal)
 
-        // +80% (18 kWh/d) -> UNUSUALLY_HIGH
+        // +80% (18 kWh/d over 20 days -> +360 kWh, excess +160 kWh > 100 kWh EV buffer) -> UNUSUALLY_HIGH
         val high = ConsumptionOutlierDetector.evaluateCandidate(
-            candidateDate = LocalDate.of(2026, 2, 20),
-            candidateValue = BigDecimal("1980"),
+            candidateDate = LocalDate.of(2026, 3, 2),
+            candidateValue = BigDecimal("2160"),
             isRolloverMarked = false,
             existingRegisterReadings = history,
             registerRole = RegisterRole.SINGLE_TARIFF,
@@ -185,5 +185,49 @@ class ConsumptionOutlierDetectorTest {
         assertNotNull(assessment)
         assertEquals(OutlierLevel.UNUSUALLY_HIGH, assessment!!.level)
         assertEquals(100, assessment.percentAboveBaseline)
+    }
+
+    @Test
+    fun `electricity EV charging burst within 100 kWh excess does not warn while real typo jump still warns`() {
+        val history = listOf(
+            reading(1L, LocalDate.of(2026, 1, 1), "1000"),
+            reading(2L, LocalDate.of(2026, 1, 11), "1100"), // 10 kWh/d
+            reading(3L, LocalDate.of(2026, 1, 21), "1200"), // 10 kWh/d
+            reading(4L, LocalDate.of(2026, 1, 31), "1300"), // 10 kWh/d
+        )
+
+        // Normal EV charge: +70 kWh over 2 days (35 kWh/d = 3.5x, excess = 50 kWh <= 100 kWh) -> clean!
+        val evChargeSingle = ConsumptionOutlierDetector.evaluateCandidate(
+            candidateDate = LocalDate.of(2026, 2, 2),
+            candidateValue = BigDecimal("1370"),
+            isRolloverMarked = false,
+            existingRegisterReadings = history,
+            registerRole = RegisterRole.SINGLE_TARIFF,
+            rolloverDigits = null,
+        )
+        assertNull("EV full charge (+70 kWh over 2 days) must not trigger false outlier warning", evChargeSingle)
+
+        // HT dual-tariff EV charge: +90 kWh over 2 days (excess = 70 kWh <= 100 kWh) -> clean!
+        val evChargeHt = ConsumptionOutlierDetector.evaluateCandidate(
+            candidateDate = LocalDate.of(2026, 2, 2),
+            candidateValue = BigDecimal("1390"),
+            isRolloverMarked = false,
+            existingRegisterReadings = history,
+            registerRole = RegisterRole.HIGH_TARIFF_HT,
+            rolloverDigits = null,
+        )
+        assertNull("EV charge on HT register within 100 kWh excess must not trigger outlier warning", evChargeHt)
+
+        // Real typo / large jump: +500 kWh over 2 days (250 kWh/d, excess = 480 kWh > 100 kWh) -> EXTREME_JUMP!
+        val realTypo = ConsumptionOutlierDetector.evaluateCandidate(
+            candidateDate = LocalDate.of(2026, 2, 2),
+            candidateValue = BigDecimal("1800"),
+            isRolloverMarked = false,
+            existingRegisterReadings = history,
+            registerRole = RegisterRole.SINGLE_TARIFF,
+            rolloverDigits = null,
+        )
+        assertNotNull("Large +500 kWh jump over 2 days must still trigger outlier warning", realTypo)
+        assertEquals(OutlierLevel.EXTREME_JUMP, realTypo!!.level)
     }
 }

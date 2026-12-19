@@ -8,6 +8,7 @@ import com.meterpulse.app.domain.backup.AutoBackupPolicy
 import com.meterpulse.app.domain.reminder.ReminderScheduleCalculator
 import com.meterpulse.app.domain.repository.AutoBackupRepository
 import com.meterpulse.app.domain.repository.ContractRepository
+import com.meterpulse.app.domain.repository.MeterRepository
 import com.meterpulse.app.domain.repository.ReminderRepository
 import com.meterpulse.app.domain.time.TimeProvider
 import dagger.assisted.Assisted
@@ -22,6 +23,7 @@ class ContractReminderWorker @AssistedInject constructor(
     private val reminderRepository: ReminderRepository,
     private val autoBackupRepository: AutoBackupRepository,
     private val contractRepository: ContractRepository,
+    private val meterRepository: MeterRepository,
     private val notificationManager: ReminderNotificationManager,
     private val workScheduler: ReminderWorkScheduler,
     private val timeProvider: TimeProvider,
@@ -39,6 +41,11 @@ class ContractReminderWorker @AssistedInject constructor(
         val nowEpochMillis = timeProvider.nowEpochMillis()
 
         if (reminderConfig.contractReminderEnabled) {
+            val activeSupplyPointIds = meterRepository.observeActiveMetersWithRegisters()
+                .first()
+                .filter { !it.meter.meterType.isBalconySolar }
+                .map { it.meter.supplyPointId }
+                .toSet()
             val contracts = contractRepository.observeAllContractsWithPeriods().first()
             val alreadyNotified = reminderRepository.getNotifiedDeadlineKeys()
             val dueEvents = ReminderScheduleCalculator.findDueContractDeadlines(
@@ -46,6 +53,7 @@ class ContractReminderWorker @AssistedInject constructor(
                 asOfDate = today,
                 leadDays = reminderConfig.contractLeadDays,
                 alreadyNotifiedKeys = alreadyNotified,
+                activeSupplyPointIds = activeSupplyPointIds,
             )
 
             val postedKeys = mutableSetOf<String>()

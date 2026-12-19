@@ -4,4 +4,8 @@
     <cache-path
         name="shared_reports"
         path="shared_reports/" />
+    <!-- Strictly ephemeral temporary camera capture for on-device letter OCR (deleted immediately). -->
+    <cache-path
+        name="scan_tmp"
+        path="scan_tmp/" />
 </paths>

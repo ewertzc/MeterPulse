@@ -40,6 +40,7 @@ class GlanceWidgetRefresher @Inject constructor(
 
     suspend fun refreshPlacedWidgetsNow() {
         runCatching {
+            MeterPulseGlanceWidget.bumpRefreshTrigger()
             val manager = GlanceAppWidgetManager(context)
             val ids = manager.getGlanceIds(MeterPulseGlanceWidget::class.java)
             if (ids.isNotEmpty()) {

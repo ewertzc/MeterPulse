@@ -26,6 +26,11 @@ enum class MeterType(
         primaryMedium = UtilityMedium.PV_FEED_IN,
         defaultRegisterRoles = listOf(RegisterRole.PV_FEED_IN),
     ),
+    BALCONY_SOLAR(
+        displayNameDe = "Balkonkraftwerk",
+        primaryMedium = UtilityMedium.PV_FEED_IN,
+        defaultRegisterRoles = listOf(RegisterRole.SOLAR_GENERATION),
+    ),
     GAS(
         displayNameDe = "Gas",
         primaryMedium = UtilityMedium.GAS,
@@ -56,4 +61,7 @@ enum class MeterType(
 
     val isWater: Boolean
         get() = primaryMedium == UtilityMedium.WATER
+
+    val isBalconySolar: Boolean
+        get() = this == BALCONY_SOLAR
 }

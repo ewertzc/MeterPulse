@@ -196,6 +196,29 @@ object GermanNumberFormat {
         return "$prefix$absFormatted €"
     }
 
+    /**
+     * Formats Euro amounts compactly: omits `,00` for whole Euros (e.g. `138 €`, `+38 €`, `−15 €`)
+     * while preserving cents when present (e.g. `+38,50 €`).
+     */
+    fun formatCompactEuro(
+        value: BigDecimal,
+        signed: Boolean = false,
+    ): String {
+        val rounded = value.setScale(2, RoundingMode.HALF_UP)
+        val isWhole = rounded.stripTrailingZeros().scale() <= 0
+        val pattern = if (isWhole) "#,##0" else "#,##0.00"
+        val formatter = DecimalFormat(pattern, germanSymbols).apply {
+            roundingMode = RoundingMode.HALF_UP
+        }
+        val absFormatted = formatter.format(rounded.abs())
+        val prefix = when {
+            rounded < BigDecimal.ZERO -> "−"
+            signed && rounded > BigDecimal.ZERO -> "+"
+            else -> ""
+        }
+        return "$prefix$absFormatted €"
+    }
+
     fun formatCtPerKwh(value: BigDecimal): String {
         val formatter = DecimalFormat("#,##0.##", germanSymbols).apply {
             minimumFractionDigits = 2
@@ -217,6 +240,22 @@ object GermanNumberFormat {
     fun formatInputDecimal(value: BigDecimal): String {
         val plain = value.stripTrailingZeros().toPlainString()
         return plain.replace('.', ',')
+    }
+
+    /**
+     * Formats a plain editable reading number with zero thousands separators and zero unit suffix
+     * (e.g. `1574` or `1234,5` in German / `1234.5` in English) for fast 1-digit corrections.
+     */
+    fun formatEditableDecimal(
+        value: BigDecimal,
+        locale: Locale = Locale.getDefault(),
+    ): String {
+        val plain = value.stripTrailingZeros().toPlainString()
+        return if (locale.language.equals("de", ignoreCase = true)) {
+            plain.replace('.', ',')
+        } else {
+            plain
+        }
     }
 
     fun formatDate(date: LocalDate): String = date.format(dateFormatter)

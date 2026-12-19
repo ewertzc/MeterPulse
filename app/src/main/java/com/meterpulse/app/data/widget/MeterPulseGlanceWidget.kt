@@ -1,8 +1,12 @@
 package com.meterpulse.app.data.widget
 
+import android.appwidget.AppWidgetManager
 import android.content.Context
+import android.graphics.Bitmap
 import androidx.compose.runtime.Composable
-import androidx.compose.ui.unit.DpSize
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.glance.ColorFilter
@@ -27,6 +31,7 @@ import androidx.glance.background
 import androidx.glance.layout.Alignment
 import androidx.glance.layout.Box
 import androidx.glance.layout.Column
+import androidx.glance.layout.ContentScale
 import androidx.glance.layout.Row
 import androidx.glance.layout.Spacer
 import androidx.glance.layout.fillMaxHeight
@@ -45,6 +50,7 @@ import com.meterpulse.app.data.reminder.ReminderLaunchAction
 import com.meterpulse.app.domain.math.PrepaymentTrafficLight
 import com.meterpulse.app.domain.model.ThemeMode
 import com.meterpulse.app.domain.widget.BuildWidgetSnapshotUseCase
+import com.meterpulse.app.domain.widget.WidgetGraphicSpecs
 import com.meterpulse.app.domain.widget.WidgetMeterRow
 import com.meterpulse.app.domain.widget.WidgetSnapshot
 import com.meterpulse.app.ui.common.GermanNumberFormat
@@ -56,26 +62,84 @@ import java.text.DecimalFormatSymbols
 import java.time.LocalDate
 import java.util.Locale
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.catch
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.flowOn
+import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.withContext
 
 class MeterPulseGlanceWidget : GlanceAppWidget() {
 
-    override val sizeMode: SizeMode = SizeMode.Responsive(
-        setOf(COMPACT_SIZE, WIDE_SIZE),
-    )
+    /**
+     * `SizeMode.Exact` renders strictly the single active launcher cell size per Binder IPC
+     * transaction, guaranteeing total Bitmap payload stays < 250 KB (well under Android's ~1 MB
+     * RemoteViews Binder limit) with zero risk of `TransactionTooLargeException`.
+     */
+    override val sizeMode: SizeMode = SizeMode.Exact
 
     override suspend fun provideGlance(context: Context, id: GlanceId) {
-        val loaded = loadSnapshotOnce(context)
+        val appContext = context.applicationContext
+        val initial = loadSnapshotAndGraphics(appContext)
+        val dataFlow = observeSnapshotAndGraphics(appContext)
         provideContent {
-            MeterPulseWidgetContent(
-                snapshot = loaded.snapshot,
-                palette = WidgetPalette(loaded.themeMode),
-            )
+            val loaded by dataFlow.collectAsState(initial = initial)
+            key(loaded.themeMode, loaded.isDark) {
+                MeterPulseWidgetContent(
+                    snapshot = loaded.snapshot,
+                    palette = WidgetPalette(loaded.themeMode),
+                    ringBitmap = loaded.ringBitmap,
+                    sparklinesByMeterId = loaded.sparklinesByMeterId,
+                )
+            }
         }
     }
 
-    private suspend fun loadSnapshotOnce(context: Context): LoadedWidgetData =
+    private fun observeSnapshotAndGraphics(context: Context): Flow<LoadedWidgetData> {
+        val entryPoint = EntryPointAccessors.fromApplication(
+            context.applicationContext,
+            MeterPulseWidgetEntryPoint::class.java,
+        )
+        return combine(
+            entryPoint.meterRepository().observeAllMetersWithRegisters(),
+            entryPoint.readingRepository().observeAllReadings(),
+            entryPoint.contractRepository().observeAllContractsWithPeriods(),
+            entryPoint.themePreferencesRepository().observeThemePreferences(),
+            refreshTrigger,
+        ) { meters, readings, contracts, themePrefs, trigger ->
+            val today = entryPoint.timeProvider().today()
+            val isDark = WidgetChartBitmapRenderer.isDarkTheme(context, themePrefs.themeMode)
+            WidgetRenderInput(
+                today = today,
+                meters = meters,
+                readings = readings,
+                contracts = contracts,
+                themeMode = themePrefs.themeMode,
+                isDark = isDark,
+                refreshToken = trigger,
+            )
+        }
+            .distinctUntilChanged()
+            .map { input -> buildLoadedWidgetData(context, input) }
+            .catch {
+                emit(
+                    LoadedWidgetData(
+                        snapshot = WidgetSnapshot.empty(LocalDate.now()),
+                        themeMode = ThemeMode.SYSTEM,
+                        isDark = WidgetChartBitmapRenderer.isDarkTheme(context, ThemeMode.SYSTEM),
+                        ringBitmap = null,
+                        sparklinesByMeterId = emptyMap(),
+                    ),
+                )
+            }
+            .flowOn(Dispatchers.IO)
+    }
+
+    private suspend fun loadSnapshotAndGraphics(context: Context): LoadedWidgetData =
         withContext(Dispatchers.IO) {
             runCatching {
                 val entryPoint = EntryPointAccessors.fromApplication(
@@ -87,37 +151,175 @@ class MeterPulseGlanceWidget : GlanceAppWidget() {
                 val readings = entryPoint.readingRepository().observeAllReadings().first()
                 val contracts = entryPoint.contractRepository().observeAllContractsWithPeriods().first()
                 val themePrefs = entryPoint.themePreferencesRepository().observeThemePreferences().first()
+                val isDark = WidgetChartBitmapRenderer.isDarkTheme(context, themePrefs.themeMode)
 
-                LoadedWidgetData(
-                    snapshot = BuildWidgetSnapshotUseCase.build(
-                        allMeters = meters,
-                        allReadings = readings,
-                        allContracts = contracts,
-                        asOfDate = today,
+                buildLoadedWidgetData(
+                    context = context,
+                    input = WidgetRenderInput(
+                        today = today,
+                        meters = meters,
+                        readings = readings,
+                        contracts = contracts,
+                        themeMode = themePrefs.themeMode,
+                        isDark = isDark,
+                        refreshToken = refreshTrigger.value,
                     ),
-                    themeMode = themePrefs.themeMode,
                 )
             }.getOrElse {
                 LoadedWidgetData(
                     snapshot = WidgetSnapshot.empty(LocalDate.now()),
                     themeMode = ThemeMode.SYSTEM,
+                    isDark = WidgetChartBitmapRenderer.isDarkTheme(context, ThemeMode.SYSTEM),
+                    ringBitmap = null,
+                    sparklinesByMeterId = emptyMap(),
                 )
             }
         }
 
+    private fun buildLoadedWidgetData(
+        context: Context,
+        input: WidgetRenderInput,
+    ): LoadedWidgetData {
+        val snapshot = BuildWidgetSnapshotUseCase.build(
+            allMeters = input.meters,
+            allReadings = input.readings,
+            allContracts = input.contracts,
+            asOfDate = input.today,
+            maxMeterRows = WidgetGraphicSpecs.MAX_SPARKLINES_PER_WIDGET,
+        )
+
+        val ringBitmap = if (snapshot.hasMeters) {
+            buildBudgetRingBitmap(context, snapshot, input.isDark)
+        } else {
+            null
+        }
+        val sparklines = if (snapshot.hasMeters) {
+            snapshot.meterRows
+                .take(WidgetGraphicSpecs.MAX_SPARKLINES_PER_WIDGET)
+                .mapNotNull { row ->
+                    WidgetChartBitmapRenderer.renderSparklineBitmap(
+                        points = row.sparklinePoints,
+                        medium = row.medium,
+                        isDark = input.isDark,
+                    )?.let { bmp -> row.meterId to bmp }
+                }
+                .toMap()
+        } else {
+            emptyMap()
+        }
+
+        return LoadedWidgetData(
+            snapshot = snapshot,
+            themeMode = input.themeMode,
+            isDark = input.isDark,
+            ringBitmap = ringBitmap,
+            sparklinesByMeterId = sparklines,
+        )
+    }
+
+    private fun buildBudgetRingBitmap(
+        context: Context,
+        snapshot: WidgetSnapshot,
+        isDark: Boolean,
+    ): Bitmap {
+        val gauge = snapshot.gaugeModel
+        val balance = snapshot.projectedBalanceEur
+        val netCost = snapshot.projectedNetCostEur
+
+        val headline: String
+        val sublabel: String?
+        val ringStatus: PrepaymentTrafficLight
+        val emphasizeDeficitSublabel: Boolean
+
+        when {
+            snapshot.hasProjectedContracts && snapshot.hasAnyPrepaymentConfigured && balance != null -> {
+                headline = GermanNumberFormat.formatCurrency(balance, signed = true)
+                val pct = gauge?.utilizationPercent
+                sublabel = when {
+                    pct == null -> null
+                    gauge.isDeficit && pct <= 100 -> ">100 %"
+                    else -> "$pct %"
+                }
+                ringStatus = snapshot.status
+                emphasizeDeficitSublabel = gauge?.isDeficit == true
+            }
+
+            snapshot.hasProjectedContracts && !snapshot.hasAnyPrepaymentConfigured && netCost != null -> {
+                // Cost-mix fallback mode (contract configured with 0 € prepayment)
+                headline = formatWholeEuro(netCost, signed = false)
+                sublabel = context.getString(R.string.widget_ring_mix_label)
+                ringStatus = PrepaymentTrafficLight.NO_CONTRACT_DATA
+                emphasizeDeficitSublabel = false
+            }
+
+            else -> {
+                val firstReading = snapshot.meterRows.firstOrNull { it.latestReadingValue != null }
+                headline = if (firstReading?.latestReadingValue != null) {
+                    GermanNumberFormat.formatReading(
+                        value = firstReading.latestReadingValue,
+                        unit = firstReading.unit,
+                        maxFractionDigits = 0,
+                    )
+                } else {
+                    "—"
+                }
+                sublabel = null
+                ringStatus = PrepaymentTrafficLight.NO_CONTRACT_DATA
+                emphasizeDeficitSublabel = false
+            }
+        }
+
+        return WidgetChartBitmapRenderer.renderBudgetRingBitmap(
+            gaugeModel = gauge,
+            status = ringStatus,
+            headlineText = headline,
+            sublabelText = sublabel,
+            isDark = isDark,
+            emphasizeSublabelAsDeficit = emphasizeDeficitSublabel,
+        )
+    }
+
+    private data class WidgetRenderInput(
+        val today: LocalDate,
+        val meters: List<com.meterpulse.app.domain.model.MeterWithRegisters>,
+        val readings: List<com.meterpulse.app.domain.model.Reading>,
+        val contracts: List<com.meterpulse.app.domain.model.ContractWithPeriods>,
+        val themeMode: ThemeMode,
+        val isDark: Boolean,
+        val refreshToken: Long,
+    )
+
     private data class LoadedWidgetData(
         val snapshot: WidgetSnapshot,
         val themeMode: ThemeMode,
+        val isDark: Boolean,
+        val ringBitmap: Bitmap?,
+        val sparklinesByMeterId: Map<Long, Bitmap>,
     )
 
     companion object {
-        val COMPACT_SIZE = DpSize(110.dp, 110.dp)
-        val WIDE_SIZE = DpSize(245.dp, 110.dp)
+        internal val WIDE_MIN_WIDTH = 225.dp
+        internal val TALL_MIN_HEIGHT = 165.dp
+
+        private val refreshTrigger = MutableStateFlow(0L)
+
+        internal fun bumpRefreshTrigger() {
+            refreshTrigger.update { it + 1L }
+        }
     }
 }
 
 class MeterPulseGlanceWidgetReceiver : GlanceAppWidgetReceiver() {
     override val glanceAppWidget: GlanceAppWidget = MeterPulseGlanceWidget()
+
+    override fun onUpdate(
+        context: Context,
+        appWidgetManager: AppWidgetManager,
+        appWidgetIds: IntArray,
+    ) {
+        MeterPulseGlanceWidget.bumpRefreshTrigger()
+        super.onUpdate(context, appWidgetManager, appWidgetIds)
+    }
 }
 
 class RefreshWidgetAction : ActionCallback {
@@ -127,6 +329,7 @@ class RefreshWidgetAction : ActionCallback {
         parameters: ActionParameters,
     ) {
         runCatching {
+            MeterPulseGlanceWidget.bumpRefreshTrigger()
             MeterPulseGlanceWidget().updateAll(context)
         }
     }
@@ -136,10 +339,13 @@ class RefreshWidgetAction : ActionCallback {
 private fun MeterPulseWidgetContent(
     snapshot: WidgetSnapshot,
     palette: WidgetPalette,
+    ringBitmap: Bitmap?,
+    sparklinesByMeterId: Map<Long, Bitmap>,
 ) {
     val context = LocalContext.current
     val size = LocalSize.current
-    val isWide = size.width >= MeterPulseGlanceWidget.WIDE_SIZE.width
+    val isWide = size.width >= MeterPulseGlanceWidget.WIDE_MIN_WIDTH
+    val isTall = size.height >= MeterPulseGlanceWidget.TALL_MIN_HEIGHT
 
     val overviewIntent = ReminderIntents.createLaunchIntent(
         context = context,
@@ -160,14 +366,25 @@ private fun MeterPulseWidgetContent(
                 .background(palette.surface)
                 .cornerRadius(20.dp)
                 .clickable(actionStartActivity(overviewIntent))
-                .padding(12.dp),
+                .padding(horizontal = 12.dp, vertical = 10.dp),
         ) {
             if (!snapshot.hasMeters) {
                 EmptyWidgetLayout(palette = palette)
             } else if (isWide) {
-                WideWidgetLayout(snapshot = snapshot, palette = palette)
+                WideWidgetLayout(
+                    snapshot = snapshot,
+                    palette = palette,
+                    isTall = isTall,
+                    ringBitmap = ringBitmap,
+                    sparklinesByMeterId = sparklinesByMeterId,
+                )
             } else {
-                CompactWidgetLayout(snapshot = snapshot, palette = palette)
+                CompactWidgetLayout(
+                    snapshot = snapshot,
+                    palette = palette,
+                    isTall = isTall,
+                    ringBitmap = ringBitmap,
+                )
             }
         }
     }
@@ -228,7 +445,7 @@ private fun EmptyWidgetLayout(palette: WidgetPalette) {
         Row(
             modifier = GlanceModifier
                 .fillMaxWidth()
-                .height(34.dp)
+                .height(36.dp)
                 .background(palette.ctaContainer)
                 .cornerRadius(14.dp)
                 .clickable(actionStartActivity(createMeterIntent))
@@ -260,97 +477,72 @@ private fun EmptyWidgetLayout(palette: WidgetPalette) {
 private fun CompactWidgetLayout(
     snapshot: WidgetSnapshot,
     palette: WidgetPalette,
+    isTall: Boolean,
+    ringBitmap: Bitmap?,
 ) {
     val context = LocalContext.current
-    Column(modifier = GlanceModifier.fillMaxSize()) {
-        // Header: Status pill + Refresh button
+    Column(
+        modifier = GlanceModifier.fillMaxSize(),
+        horizontalAlignment = Alignment.Horizontal.CenterHorizontally,
+    ) {
+        // Header: Status pill + comfortable Refresh tap target
         Row(
             modifier = GlanceModifier.fillMaxWidth(),
             verticalAlignment = Alignment.Vertical.CenterVertically,
         ) {
-            StatusPill(status = snapshot.status, palette = palette)
+            StatusPill(snapshot = snapshot, palette = palette)
             Spacer(modifier = GlanceModifier.defaultWeight())
             RefreshIconButton(palette = palette)
         }
 
-        Spacer(modifier = GlanceModifier.height(6.dp))
-
-        BalanceSummaryBlock(snapshot = snapshot, palette = palette, compact = true)
-
-        Spacer(modifier = GlanceModifier.defaultWeight())
-
-        ScanButton(palette = palette)
-    }
-}
-
-@Composable
-private fun WideWidgetLayout(
-    snapshot: WidgetSnapshot,
-    palette: WidgetPalette,
-) {
-    val context = LocalContext.current
-    Row(modifier = GlanceModifier.fillMaxSize()) {
-        // Left column: overall traffic light, projected balance, cost vs prepayments, scan CTA
+        // Center: Prominent budget ring filling the middle cleanly
         Column(
             modifier = GlanceModifier
-                .defaultWeight()
-                .fillMaxHeight(),
+                .fillMaxWidth()
+                .defaultWeight(),
+            horizontalAlignment = Alignment.Horizontal.CenterHorizontally,
+            verticalAlignment = Alignment.Vertical.CenterVertically,
         ) {
-            Row(
-                modifier = GlanceModifier.fillMaxWidth(),
-                verticalAlignment = Alignment.Vertical.CenterVertically,
-            ) {
-                StatusPill(status = snapshot.status, palette = palette)
-                Spacer(modifier = GlanceModifier.defaultWeight())
+            if (ringBitmap != null) {
+                Image(
+                    provider = ImageProvider(ringBitmap),
+                    contentDescription = context.getString(R.string.widget_ring_cd),
+                    contentScale = ContentScale.Fit,
+                    modifier = GlanceModifier
+                        .width(if (isTall) 124.dp else 108.dp)
+                        .height(if (isTall) 105.dp else 92.dp),
+                )
             }
 
-            Spacer(modifier = GlanceModifier.height(6.dp))
-
-            BalanceSummaryBlock(snapshot = snapshot, palette = palette, compact = false)
-
-            Spacer(modifier = GlanceModifier.defaultWeight())
-
-            ScanButton(palette = palette)
-        }
-
-        Spacer(modifier = GlanceModifier.width(10.dp))
-
-        // Right column: Refresh header + up to 3 active meter status rows
-        Column(
-            modifier = GlanceModifier
-                .defaultWeight()
-                .fillMaxHeight(),
-        ) {
-            Row(
-                modifier = GlanceModifier.fillMaxWidth(),
-                verticalAlignment = Alignment.Vertical.CenterVertically,
-            ) {
+            val budgetLine = buildBudgetCaption(context, snapshot)
+            if (isTall && budgetLine != null) {
+                Spacer(modifier = GlanceModifier.height(2.dp))
                 Text(
-                    text = context.getString(R.string.app_name),
+                    text = budgetLine,
                     style = TextStyle(
                         color = palette.onSurfaceVariant,
                         fontSize = 11.sp,
-                        fontWeight = FontWeight.Bold,
                     ),
                     maxLines = 1,
-                    modifier = GlanceModifier.defaultWeight(),
                 )
-                RefreshIconButton(palette = palette)
+            } else if (!snapshot.hasProjectedContracts) {
+                Text(
+                    text = context.getString(R.string.widget_add_contract_hint),
+                    style = TextStyle(
+                        color = palette.onSurfaceVariant,
+                        fontSize = 10.sp,
+                    ),
+                    maxLines = 1,
+                )
             }
 
-            Spacer(modifier = GlanceModifier.height(4.dp))
-
-            snapshot.meterRows.forEachIndexed { index, row ->
-                if (index > 0) {
-                    Spacer(modifier = GlanceModifier.height(4.dp))
-                }
-                MeterStatusRowItem(row = row, palette = palette)
-            }
-
-            if (snapshot.remainingMeterCount > 0) {
+            if (isTall && snapshot.latestReadingDate != null) {
                 Spacer(modifier = GlanceModifier.height(2.dp))
                 Text(
-                    text = context.getString(R.string.widget_more_meters, snapshot.remainingMeterCount),
+                    text = context.getString(
+                        R.string.widget_latest_reading_date,
+                        GermanNumberFormat.formatDate(snapshot.latestReadingDate),
+                    ),
                     style = TextStyle(
                         color = palette.onSurfaceVariant,
                         fontSize = 10.sp,
@@ -359,128 +551,229 @@ private fun WideWidgetLayout(
                 )
             }
         }
+
+        Spacer(modifier = GlanceModifier.height(4.dp))
+
+        ScanButton(palette = palette, fullWidth = true)
     }
 }
 
 @Composable
-private fun StatusPill(
-    status: PrepaymentTrafficLight,
-    palette: WidgetPalette,
-) {
-    val context = LocalContext.current
-    val labelRes = when (status) {
-        PrepaymentTrafficLight.CREDIT -> R.string.widget_status_credit
-        PrepaymentTrafficLight.ON_TRACK -> R.string.widget_status_on_track
-        PrepaymentTrafficLight.DEFICIT -> R.string.widget_status_deficit
-        PrepaymentTrafficLight.INSUFFICIENT_DATA,
-        PrepaymentTrafficLight.NO_CONTRACT_DATA,
-        PrepaymentTrafficLight.INCOMPLETE_TARIFF_DATA,
-        -> R.string.widget_status_no_contract
-    }
-    Box(
-        modifier = GlanceModifier
-            .background(palette.statusContainer(status))
-            .cornerRadius(10.dp)
-            .padding(horizontal = 8.dp, vertical = 2.dp),
-    ) {
-        Text(
-            text = context.getString(labelRes),
-            style = TextStyle(
-                color = palette.statusAccent(status),
-                fontSize = 10.sp,
-                fontWeight = FontWeight.Bold,
-            ),
-            maxLines = 1,
-        )
-    }
-}
-
-@Composable
-private fun BalanceSummaryBlock(
+private fun WideWidgetLayout(
     snapshot: WidgetSnapshot,
     palette: WidgetPalette,
-    compact: Boolean,
+    isTall: Boolean,
+    ringBitmap: Bitmap?,
+    sparklinesByMeterId: Map<Long, Bitmap>,
 ) {
     val context = LocalContext.current
-    val balance = snapshot.projectedBalanceEur
+    val maxRows = if (isTall) 4 else 3
+    val visibleRows = snapshot.meterRows.take(maxRows)
+    val extraMeters = (snapshot.activeMeterCount - visibleRows.size).coerceAtLeast(0)
 
-    if (snapshot.hasProjectedContracts && balance != null) {
-        Text(
-            text = GermanNumberFormat.formatCurrency(balance, signed = true),
-            style = TextStyle(
-                color = palette.statusAccent(snapshot.status),
-                fontSize = if (compact) 20.sp else 21.sp,
-                fontWeight = FontWeight.Bold,
-            ),
-            maxLines = 1,
-        )
+    Column(modifier = GlanceModifier.fillMaxSize()) {
+        // Main 2-column content area
+        Row(
+            modifier = GlanceModifier
+                .fillMaxWidth()
+                .defaultWeight(),
+        ) {
+            // Left column: Status pill + segmented Budget Ring + compact cost/prepayment caption
+            Column(
+                modifier = GlanceModifier
+                    .width(if (isTall) 126.dp else 116.dp)
+                    .fillMaxHeight(),
+                horizontalAlignment = Alignment.Horizontal.CenterHorizontally,
+            ) {
+                Row(
+                    modifier = GlanceModifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.Vertical.CenterVertically,
+                ) {
+                    StatusPill(snapshot = snapshot, palette = palette)
+                    Spacer(modifier = GlanceModifier.defaultWeight())
+                }
 
-        val cost = snapshot.projectedNetCostEur
-        val prepayment = snapshot.projectedPrepaymentTotalEur
-        val secondaryLine = when {
-            cost != null && prepayment != null && prepayment > BigDecimal.ZERO ->
-                context.getString(
-                    R.string.widget_cost_vs_prepayment,
-                    formatWholeEuro(cost),
-                    formatWholeEuro(prepayment),
-                )
-            cost != null ->
-                context.getString(R.string.widget_cost_only, formatWholeEuro(cost))
-            else -> null
+                Column(
+                    modifier = GlanceModifier
+                        .fillMaxWidth()
+                        .defaultWeight(),
+                    horizontalAlignment = Alignment.Horizontal.CenterHorizontally,
+                    verticalAlignment = Alignment.Vertical.CenterVertically,
+                ) {
+                    if (ringBitmap != null) {
+                        Image(
+                            provider = ImageProvider(ringBitmap),
+                            contentDescription = context.getString(R.string.widget_ring_cd),
+                            contentScale = ContentScale.Fit,
+                            modifier = GlanceModifier
+                                .width(if (isTall) 122.dp else 110.dp)
+                                .height(if (isTall) 104.dp else 94.dp),
+                        )
+                    }
+
+                    val budgetLine = buildBudgetCaption(context, snapshot)
+                    if (budgetLine != null) {
+                        Text(
+                            text = budgetLine,
+                            style = TextStyle(
+                                color = palette.onSurfaceVariant,
+                                fontSize = 10.sp,
+                            ),
+                            maxLines = 1,
+                        )
+                    } else if (!snapshot.hasProjectedContracts) {
+                        Text(
+                            text = context.getString(R.string.widget_add_contract_hint),
+                            style = TextStyle(
+                                color = palette.onSurfaceVariant,
+                                fontSize = 10.sp,
+                            ),
+                            maxLines = 1,
+                        )
+                    }
+
+                    // On 4×3 height, fill space below ring with compact medium share dots
+                    val segments = snapshot.gaugeModel?.segments.orEmpty()
+                    if (isTall && segments.size >= 2) {
+                        Spacer(modifier = GlanceModifier.height(6.dp))
+                        Row(
+                            horizontalAlignment = Alignment.Horizontal.CenterHorizontally,
+                            verticalAlignment = Alignment.Vertical.CenterVertically,
+                        ) {
+                            segments.take(3).forEachIndexed { idx, seg ->
+                                if (idx > 0) Spacer(modifier = GlanceModifier.width(6.dp))
+                                Box(
+                                    modifier = GlanceModifier
+                                        .size(6.dp)
+                                        .background(palette.mediumAccent(seg.medium))
+                                        .cornerRadius(3.dp),
+                                ) {}
+                                Spacer(modifier = GlanceModifier.width(3.dp))
+                                Text(
+                                    text = "${seg.sharePercent}%",
+                                    style = TextStyle(
+                                        color = palette.onSurfaceVariant,
+                                        fontSize = 10.sp,
+                                    ),
+                                    maxLines = 1,
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+
+            Spacer(modifier = GlanceModifier.width(10.dp))
+
+            // Right column: Brand + Refresh header + Meter rows with inline sparklines
+            Column(
+                modifier = GlanceModifier
+                    .defaultWeight()
+                    .fillMaxHeight(),
+            ) {
+                Row(
+                    modifier = GlanceModifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.Vertical.CenterVertically,
+                ) {
+                    Text(
+                        text = context.getString(R.string.app_name),
+                        style = TextStyle(
+                            color = palette.onSurfaceVariant,
+                            fontSize = 11.sp,
+                            fontWeight = FontWeight.Bold,
+                        ),
+                        maxLines = 1,
+                        modifier = GlanceModifier.defaultWeight(),
+                    )
+                    RefreshIconButton(palette = palette)
+                }
+
+                Spacer(modifier = GlanceModifier.height(4.dp))
+
+                visibleRows.forEachIndexed { index, row ->
+                    if (index > 0) {
+                        Spacer(modifier = GlanceModifier.height(if (isTall) 6.dp else 4.dp))
+                    }
+                    MeterStatusRowItem(
+                        row = row,
+                        palette = palette,
+                        sparklineBitmap = sparklinesByMeterId[row.meterId],
+                        isTall = isTall,
+                    )
+                }
+
+                if (extraMeters > 0) {
+                    Spacer(modifier = GlanceModifier.height(3.dp))
+                    Text(
+                        text = context.getString(R.string.widget_more_meters, extraMeters),
+                        style = TextStyle(
+                            color = palette.onSurfaceVariant,
+                            fontSize = 10.sp,
+                        ),
+                        maxLines = 1,
+                    )
+                }
+            }
         }
-        if (secondaryLine != null) {
-            Spacer(modifier = GlanceModifier.height(2.dp))
+
+        Spacer(modifier = GlanceModifier.height(6.dp))
+
+        // Balanced full-width footer: Date on the left, compact Scan CTA on the right
+        Row(
+            modifier = GlanceModifier.fillMaxWidth(),
+            verticalAlignment = Alignment.Vertical.CenterVertically,
+        ) {
+            val footerLeftText = when {
+                snapshot.latestReadingDate != null -> context.getString(
+                    R.string.widget_latest_reading_date,
+                    GermanNumberFormat.formatDate(snapshot.latestReadingDate),
+                )
+                !snapshot.hasProjectedContracts -> context.getString(R.string.widget_add_contract_hint)
+                else -> context.getString(R.string.widget_no_readings_yet)
+            }
             Text(
-                text = secondaryLine,
+                text = footerLeftText,
                 style = TextStyle(
                     color = palette.onSurfaceVariant,
                     fontSize = 11.sp,
                 ),
                 maxLines = 1,
+                modifier = GlanceModifier.defaultWeight(),
             )
+            Spacer(modifier = GlanceModifier.width(8.dp))
+            ScanButton(palette = palette, fullWidth = false)
         }
-    } else {
-        val firstReadingRow = snapshot.meterRows.firstOrNull { it.latestReadingValue != null }
-        val headline = if (firstReadingRow?.latestReadingValue != null) {
-            GermanNumberFormat.formatReading(
-                value = firstReadingRow.latestReadingValue,
-                unit = firstReadingRow.unit,
-                maxFractionDigits = 1,
-            )
-        } else {
-            context.getString(R.string.widget_no_readings_yet)
-        }
-        Text(
-            text = headline,
-            style = TextStyle(
-                color = palette.onSurface,
-                fontSize = 16.sp,
-                fontWeight = FontWeight.Bold,
-            ),
-            maxLines = 1,
-        )
-        Spacer(modifier = GlanceModifier.height(2.dp))
-        Text(
-            text = context.getString(R.string.widget_add_contract_hint),
-            style = TextStyle(
-                color = palette.onSurfaceVariant,
-                fontSize = 10.sp,
-            ),
-            maxLines = 1,
-        )
     }
+}
 
-    val latestDate = snapshot.latestReadingDate
-    if (latestDate != null) {
-        Spacer(modifier = GlanceModifier.height(2.dp))
+@Composable
+private fun StatusPill(
+    snapshot: WidgetSnapshot,
+    palette: WidgetPalette,
+) {
+    val context = LocalContext.current
+    val isMixMode = snapshot.hasProjectedContracts && !snapshot.hasAnyPrepaymentConfigured
+    val effectiveStatus = if (isMixMode) PrepaymentTrafficLight.NO_CONTRACT_DATA else snapshot.status
+
+    val labelRes = when {
+        isMixMode -> R.string.widget_status_mix
+        snapshot.status == PrepaymentTrafficLight.CREDIT -> R.string.widget_status_credit
+        snapshot.status == PrepaymentTrafficLight.ON_TRACK -> R.string.widget_status_on_track
+        snapshot.status == PrepaymentTrafficLight.DEFICIT -> R.string.widget_status_deficit
+        else -> R.string.widget_status_no_contract
+    }
+    Box(
+        modifier = GlanceModifier
+            .background(palette.statusContainer(effectiveStatus))
+            .cornerRadius(10.dp)
+            .padding(horizontal = 8.dp, vertical = 3.dp),
+    ) {
         Text(
-            text = context.getString(
-                R.string.widget_latest_reading_date,
-                GermanNumberFormat.formatDate(latestDate),
-            ),
+            text = context.getString(labelRes),
             style = TextStyle(
-                color = palette.onSurfaceVariant,
+                color = palette.statusAccent(effectiveStatus),
                 fontSize = 10.sp,
+                fontWeight = FontWeight.Bold,
             ),
             maxLines = 1,
         )
@@ -491,20 +784,27 @@ private fun BalanceSummaryBlock(
 private fun MeterStatusRowItem(
     row: WidgetMeterRow,
     palette: WidgetPalette,
+    sparklineBitmap: Bitmap?,
+    isTall: Boolean,
 ) {
+    val context = LocalContext.current
     val valueText = when {
+        row.isBalconySolar && row.solarSavingsEur != null -> {
+            val formatted = formatWholeEuro(row.solarSavingsEur, signed = !row.isSavingsEstimated)
+            if (row.isSavingsEstimated) "~$formatted" else formatted
+        }
         row.projectedBalanceEur != null -> formatWholeEuro(row.projectedBalanceEur, signed = true)
         row.latestReadingValue != null -> GermanNumberFormat.formatReading(
             value = row.latestReadingValue,
             unit = row.unit,
-            maxFractionDigits = 1,
+            maxFractionDigits = 0,
         )
         else -> "—"
     }
-    val valueColor = if (row.projectedBalanceEur != null && row.trafficLight != null) {
-        palette.statusAccent(row.trafficLight)
-    } else {
-        palette.onSurface
+    val valueColor = when {
+        row.isBalconySolar && row.solarSavingsEur != null -> palette.creditText
+        row.projectedBalanceEur != null && row.trafficLight != null -> palette.statusAccent(row.trafficLight)
+        else -> palette.onSurface
     }
 
     Row(
@@ -512,7 +812,7 @@ private fun MeterStatusRowItem(
             .fillMaxWidth()
             .background(palette.rowSurface)
             .cornerRadius(10.dp)
-            .padding(horizontal = 8.dp, vertical = 5.dp),
+            .padding(horizontal = 8.dp, vertical = if (isTall) 7.dp else 5.dp),
         verticalAlignment = Alignment.Vertical.CenterVertically,
     ) {
         Box(
@@ -532,7 +832,18 @@ private fun MeterStatusRowItem(
             maxLines = 1,
             modifier = GlanceModifier.defaultWeight(),
         )
-        Spacer(modifier = GlanceModifier.width(4.dp))
+        if (sparklineBitmap != null) {
+            Spacer(modifier = GlanceModifier.width(4.dp))
+            Image(
+                provider = ImageProvider(sparklineBitmap),
+                contentDescription = context.getString(R.string.widget_sparkline_cd, row.meterName),
+                contentScale = ContentScale.Fit,
+                modifier = GlanceModifier
+                    .width(44.dp)
+                    .height(15.dp),
+            )
+        }
+        Spacer(modifier = GlanceModifier.width(5.dp))
         Text(
             text = valueText,
             style = TextStyle(
@@ -546,20 +857,27 @@ private fun MeterStatusRowItem(
 }
 
 @Composable
-private fun ScanButton(palette: WidgetPalette) {
+private fun ScanButton(
+    palette: WidgetPalette,
+    fullWidth: Boolean,
+) {
     val context = LocalContext.current
     val scanIntent = ReminderIntents.createLaunchIntent(
         context = context,
         action = ReminderLaunchAction.OPEN_SCANNER,
     )
+    val baseModifier = if (fullWidth) {
+        GlanceModifier.fillMaxWidth()
+    } else {
+        GlanceModifier
+    }
     Row(
-        modifier = GlanceModifier
-            .fillMaxWidth()
-            .height(34.dp)
+        modifier = baseModifier
+            .height(36.dp)
             .background(palette.ctaContainer)
             .cornerRadius(14.dp)
             .clickable(actionStartActivity(scanIntent))
-            .padding(horizontal = 10.dp),
+            .padding(horizontal = 14.dp),
         horizontalAlignment = Alignment.Horizontal.CenterHorizontally,
         verticalAlignment = Alignment.Vertical.CenterVertically,
     ) {
@@ -587,8 +905,8 @@ private fun RefreshIconButton(palette: WidgetPalette) {
     val context = LocalContext.current
     Box(
         modifier = GlanceModifier
-            .size(28.dp)
-            .cornerRadius(14.dp)
+            .size(34.dp)
+            .cornerRadius(17.dp)
             .clickable(actionRunCallback<RefreshWidgetAction>()),
         contentAlignment = Alignment.Center,
     ) {
@@ -596,8 +914,26 @@ private fun RefreshIconButton(palette: WidgetPalette) {
             provider = ImageProvider(R.drawable.ic_widget_refresh),
             contentDescription = context.getString(R.string.widget_action_refresh_cd),
             colorFilter = ColorFilter.tint(palette.onSurfaceVariant),
-            modifier = GlanceModifier.size(16.dp),
+            modifier = GlanceModifier.size(17.dp),
         )
+    }
+}
+
+private fun buildBudgetCaption(
+    context: Context,
+    snapshot: WidgetSnapshot,
+): String? {
+    if (!snapshot.hasProjectedContracts) return null
+    val cost = snapshot.projectedNetCostEur ?: return null
+    val prepayment = snapshot.projectedPrepaymentTotalEur
+    return if (snapshot.hasAnyPrepaymentConfigured && prepayment != null && prepayment > BigDecimal.ZERO) {
+        context.getString(
+            R.string.widget_cost_vs_prepayment,
+            formatWholeEuro(cost),
+            formatWholeEuro(prepayment),
+        )
+    } else {
+        context.getString(R.string.widget_cost_only, formatWholeEuro(cost))
     }
 }
 

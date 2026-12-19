@@ -231,6 +231,7 @@
     <string name="settings_dynamic_color_title">Dynamic Color (Material You)</string>
     <string name="settings_dynamic_color_subtitle">Semantic medium colors (Electricity, PV, Gas, Heat, Water) always remain clearly distinct.</string>
     <string name="settings_privacy_cd">Privacy status</string>
+    <string name="settings_app_version">MeterPulse v%1$s</string>
 
     <!-- Domain Enums (EN Default) -->
     <string name="medium_electricity">Electricity</string>
@@ -341,8 +342,8 @@
     <string name="plausibility_likely_rollover">Possible counter rollover detected (%1$s → %2$s, delta %3$s).</string>
     <string name="plausibility_rollover_no_wrap">Rollover is marked, but the new reading is not lower than the previous one (%1$s).</string>
     <string name="plausibility_exceeds_next">Value is higher than the subsequent reading from %1$s (%2$s).</string>
-    <string name="plausibility_jump_with_baseline">Unusually high consumption: %1$s (previous average: %2$s).</string>
-    <string name="plausibility_jump_no_baseline">Unusually high daily consumption detected: %1$s.</string>
+    <string name="plausibility_jump_with_baseline">Unusually high usage (%1$s, previous avg: %2$s) — e.g. EV charging? Please verify.</string>
+    <string name="plausibility_jump_no_baseline">Unusually high daily usage (%1$s) — e.g. heavy load or typo. Please verify.</string>
     <string name="plausibility_zero_consumption">No consumption over %1$d day(s) (identical reading).</string>
 
     <!-- Overview & Forms (EN Default) -->
@@ -453,6 +454,11 @@
     <string name="contracts_empty_title">Create a meter first</string>
     <string name="contracts_empty_body">Contracts and tariff periods are linked to a supply point (electricity, PV, gas, heat, or water).</string>
     <string name="contracts_empty_cta">Go to Overview</string>
+    <string name="contracts_past_header">Past contracts (%1$d)</string>
+    <string name="contracts_past_subtitle">Ended or inactive contracts of active meters</string>
+    <string name="contracts_past_expand_cd">Show past contracts</string>
+    <string name="contracts_past_collapse_cd">Hide past contracts</string>
+    <string name="contracts_ended_chip">Ended</string>
     <string name="contracts_archived_header">Archived meters with contracts (%1$d)</string>
     <string name="contracts_archived_subtitle">Historical contracts kept for past meters</string>
     <string name="contracts_archived_expand_cd">Show archived contracts</string>
@@ -519,6 +525,7 @@
     <string name="tariff_form_no_wastewater_title">Exclude wastewater (e.g. garden water)</string>
     <string name="tariff_form_garden_default">Preselected automatically for garden water</string>
     <string name="tariff_form_wastewater">Wastewater rate (€/m³)</string>
+    <string name="unit_eur_per_month">€/mo</string>
     <string name="tariff_form_base_price">Base fee (€/month)</string>
     <string name="tariff_form_prepayment">Monthly prepayment (€/month)</string>
     <string name="tariff_form_bonus">Annual / sign-up bonus (optional)</string>
@@ -559,6 +566,12 @@
     <string name="analytics_missing_contracts_cd">Missing contracts notice</string>
     <string name="analytics_missing_contracts_body">Included: %1$d supply point(s). Excluded due to missing valid tariff: %2$s.</string>
     <string name="analytics_events_title">Events &amp; notes in range</string>
+    <string name="analytics_event_note_title">Note · %1$s</string>
+    <string name="analytics_event_replacement_title">Meter replacement</string>
+    <string name="analytics_event_tariff_start_title">Tariff start · %1$s</string>
+    <string name="analytics_event_old_meter_fallback">Previous meter</string>
+    <string name="analytics_event_new_meter_fallback">New meter</string>
+    <string name="analytics_event_supply_point_fallback">Supply point</string>
     <string name="analytics_empty_no_meters_title">No meters added yet</string>
     <string name="analytics_empty_readings_title">At least 2 readings needed</string>
     <string name="analytics_empty_no_contracts_title">No contract for cost analysis</string>
@@ -799,12 +812,12 @@
     <string name="outlier_dialog_title_high">Unusual consumption detected</string>
     <string name="outlier_dialog_title_extreme">Large jump detected</string>
     <string name="outlier_dialog_comparison_line">Current %1$s vs. %2$s (+%3$d%%)</string>
-    <string name="outlier_dialog_neutral_question">Possible typo or an unusual / seasonal increase in usage?</string>
+    <string name="outlier_dialog_neutral_question">Unusually high usage (e.g. EV charging or seasonal demand) or a typo — please verify.</string>
     <string name="outlier_dialog_correct">Correct</string>
     <string name="outlier_dialog_save_anyway">Save anyway</string>
     <string name="outlier_badge_percent">+%1$d%%</string>
     <string name="outlier_badge_cd">Unusual consumption notice</string>
-    <string name="outlier_badge_info_body">The latest reading interval is notably higher than this meter’s typical median usage. Check if this reflects seasonal demand or a typo in the latest reading.</string>
+    <string name="outlier_badge_info_body">The latest reading interval is notably higher than this meter’s typical median usage. Check whether this reflects e.g. EV charging, seasonal demand, or a typo.</string>
 
     <string name="contracts_compare_tariff_action">Compare tariff</string>
     <string name="simulator_screen_title">Tariff Simulator</string>
@@ -817,6 +830,7 @@
     <string name="simulator_extra_year1_label">Additional cost (Year 1 incl. bonus)</string>
     <string name="simulator_savings_annual_label">Expected annual savings</string>
     <string name="simulator_extra_annual_label">Additional annual cost</string>
+    <string name="simulator_no_difference_label">Same annual cost</string>
     <string name="simulator_per_year_short">yr</string>
     <string name="simulator_col_current">Current contract</string>
     <string name="simulator_col_alternative">Alternative tariff</string>
@@ -928,4 +942,160 @@
     <string name="widget_more_meters">+%1$d more</string>
     <string name="widget_preview_balance_sample">+575.78 €</string>
     <string name="widget_preview_cost_sample">6,112 € / 6,688 €</string>
+
+    <!-- v1.2.0 Sprint 1: Prepayment Recommendation & Tariff Usage Summary (EN Default) -->
+    <string name="prepayment_rec_remaining">Rec. prepayment: %1$s/mo (%2$s · %3$d mo left)</string>
+    <string name="prepayment_rec_remaining_one">Rec. prepayment: %1$s/mo (%2$s · 1 mo left)</string>
+    <string name="prepayment_rec_next_cycle">Rec. prepayment (next cycle): %1$s/mo (%2$s)</string>
+    <string name="prepayment_rec_initial_remaining">Rec. prepayment: %1$s/mo (%2$d mo left)</string>
+    <string name="prepayment_rec_initial_remaining_one">Rec. prepayment: %1$s/mo (1 mo left)</string>
+    <string name="prepayment_rec_initial_next_cycle">Rec. prepayment (next cycle): %1$s/mo</string>
+    <string name="prepayment_rec_already_covered">Cycle already covered</string>
+    <string name="prepayment_rec_on_track">Current prepayment fits</string>
+
+    <string name="simulator_postal_code_label">Postal code (optional)</string>
+    <string name="simulator_postal_code_hint">Max. 5 digits · stored locally only</string>
+    <string name="simulator_copy_summary_action">Copy usage summary</string>
+    <string name="simulator_copy_summary_label">Usage summary</string>
+    <string name="simulator_copy_summary_snackbar">Usage summary copied (without personal IDs)</string>
+
+    <!-- v1.2.0 Sprint 2: On-Device Contract & Bill Scan Prefill (EN Default) -->
+    <string name="doc_scan_prefill_button">Prefill from letter / PDF</string>
+    <string name="doc_scan_scanning">Scanning document locally…</string>
+    <string name="doc_scan_source_title">Choose source</string>
+    <string name="doc_scan_source_file">Choose PDF or photo</string>
+    <string name="doc_scan_source_file_subtitle">First 3 pages of a PDF or gallery image</string>
+    <string name="doc_scan_source_camera">Take photo of letter</string>
+    <string name="doc_scan_source_camera_subtitle">Processed locally only, deleted immediately</string>
+    <string name="doc_scan_camera_unavailable">Camera unavailable on this device.</string>
+    <string name="doc_scan_banner_detected_one">1 value detected — please review before saving</string>
+    <string name="doc_scan_banner_detected_many">%1$d values detected — please review before saving</string>
+    <string name="doc_scan_banner_annual_base_note">Base fee converted from annual amount (÷ 12).</string>
+    <string name="doc_scan_banner_tariff_carried_over">Tariff rates also captured — they will be prefilled in the next step.</string>
+    <string name="doc_scan_banner_no_match">No clear tariff values detected — please enter them manually.</string>
+    <string name="doc_scan_err_password_protected">Password-protected PDF cannot be read — please choose an unlocked PDF or take a photo of the letter.</string>
+    <string name="doc_scan_err_too_large">File is too large (max. 20 MB).</string>
+    <string name="doc_scan_err_unreadable">Document could not be read — please try another PDF or clearer photo.</string>
+    <string name="doc_scan_field_contract_number">Contract no.</string>
+    <string name="doc_scan_field_valid_from">Valid from</string>
+    <string name="doc_scan_field_valid_until">Valid until</string>
+    <string name="doc_scan_field_work_price">Energy rate</string>
+    <string name="doc_scan_field_work_ht">HT rate</string>
+    <string name="doc_scan_field_work_nt">NT rate</string>
+    <string name="doc_scan_field_feed_in">Feed-in tariff</string>
+    <string name="doc_scan_field_water">Fresh water</string>
+    <string name="doc_scan_field_wastewater">Wastewater</string>
+    <string name="doc_scan_field_gas_z">z-factor</string>
+    <string name="doc_scan_field_gas_hs">Calorific value</string>
+    <string name="doc_scan_field_base_price">Base fee</string>
+    <string name="doc_scan_field_prepayment">Prepayment</string>
+    <string name="doc_scan_field_prepayment_months">Installments/yr</string>
+
+    <!-- v1.2.0 Sprint 3: Widget Visual Upgrade (EN Default) -->
+    <string name="widget_ring_mix_label">Cost mix</string>
+    <string name="widget_ring_cd">Prepayment budget overview</string>
+    <string name="widget_sparkline_cd">Consumption trend for %1$s</string>
+    <string name="widget_status_mix">Forecast</string>
+
+    <!-- v1.2.0 Sprint 4: Meter Round, Flashlight Toggle & App Shortcuts (EN Default) -->
+    <string name="shortcut_scan_short">Scan</string>
+    <string name="shortcut_scan_long">Scan meter with camera</string>
+    <string name="shortcut_round_short">Meter round</string>
+    <string name="shortcut_round_long">Read all meters in a round</string>
+
+    <string name="torch_turn_on_cd">Turn on flashlight</string>
+    <string name="torch_turn_off_cd">Turn off flashlight</string>
+
+    <string name="meter_round_entry_action">Meter round</string>
+    <string name="meter_round_title">Meter round</string>
+    <string name="meter_round_step_progress">Meter %1$d of %2$d</string>
+    <string name="meter_round_back_cd">Close meter round</string>
+    <string name="meter_round_already_read_today">Already read today</string>
+    <string name="meter_round_save_next">Save &amp; next</string>
+    <string name="meter_round_save_finish">Save &amp; finish</string>
+    <string name="meter_round_skip">Skip</string>
+    <string name="meter_round_done_title">Meter round finished</string>
+    <string name="meter_round_done_summary">%1$d saved, %2$d skipped</string>
+    <string name="meter_round_done_summary_all_saved">All %1$d meters saved</string>
+    <string name="meter_round_done_action">Done</string>
+    <string name="meter_round_status_saved">Saved</string>
+    <string name="meter_round_status_skipped">Skipped</string>
+    <string name="meter_round_empty_hint">Add at least 2 active meters to start a meter round.</string>
+
+    <!-- v1.2.0: 7-Segment OCR Frozen-Preview Inline Edit (EN Default) -->
+    <string name="ocr_edit_value_cd">Edit detected value</string>
+    <string name="ocr_edit_value_action">Edit</string>
+    <string name="ocr_enter_value_action">Enter value</string>
+    <string name="ocr_edit_value_placeholder">Enter meter reading</string>
+    <string name="ocr_edit_cancel_cd">Cancel editing</string>
+
+    <!-- v1.2.0 Sprint 5: Printable QR Stickers & QR Direct Jump (EN Default) -->
+    <string name="qr_scan_action_cd">Scan meter QR sticker</string>
+    <string name="qr_scanner_title">Scan meter QR</string>
+    <string name="qr_scanner_close_cd">Close QR scanner</string>
+    <string name="qr_scanner_hint">Point camera at a MeterPulse QR sticker to jump straight to that meter.</string>
+    <string name="qr_scanner_foreign_qr_hint">Not a MeterPulse meter QR code</string>
+    <string name="qr_scanner_permission_rationale">MeterPulse uses your camera 100% locally to scan your printed meter QR stickers.</string>
+    <string name="qr_meter_not_found">Meter not found or archived.</string>
+    <string name="qr_label_single_action_cd">Print QR sticker (PDF)</string>
+    <string name="qr_labels_settings_title">Print QR stickers (PDF)</string>
+    <string name="qr_labels_settings_subtitle">A4 cut-out sheet for all active meters (100% offline, no PII in QR)</string>
+    <string name="qr_labels_empty_snackbar">Add at least one active meter first.</string>
+    <string name="qr_pdf_share_chooser_title">Share or print QR stickers (PDF)</string>
+    <string name="qr_pdf_sheet_title">MeterPulse — QR Meter Stickers</string>
+    <string name="qr_pdf_sheet_subtitle">Created %1$s · Print at 100%% scale, cut along guides, stick next to each meter</string>
+    <string name="qr_pdf_label_number">No.: %1$s</string>
+    <string name="qr_pdf_label_location">Location: %1$s</string>
+    <string name="qr_pdf_label_scan_hint">Scan with MeterPulse</string>
+
+    <!-- v1.2.0: Balcony Solar (BALCONY_SOLAR, EN Default) -->
+    <string name="meter_type_balcony_solar">Balcony Solar</string>
+    <string name="register_role_solar_generation">Solar generation</string>
+    <string name="register_role_short_solar">Solar</string>
+    <string name="meter_form_balcony_solar_help">Enter the cumulative total yield (kWh) from your inverter or battery app (e.g. Hoymiles, Anker, Zendure, Shelly).</string>
+    <string name="meter_form_balcony_solar_number_placeholder">e.g. BKW-01 or inverter serial</string>
+    <string name="balcony_solar_saved_badge_estimated">~%1$s saved</string>
+    <string name="balcony_solar_saved_badge_custom">+%1$s saved</string>
+    <string name="balcony_solar_meta_ytd_generation">%1$s this year</string>
+    <string name="balcony_solar_meta_period_generation">%1$s generated</string>
+    <string name="balcony_solar_meta_projected_year">≈ %1$s/yr</string>
+    <string name="balcony_solar_rate_auto_short">Est. via electricity tariff (%1$s)</string>
+    <string name="balcony_solar_rate_custom_short">Custom savings rate (%1$s)</string>
+    <string name="balcony_solar_rate_none_short">No rate yet — add electricity contract or custom rate for € savings</string>
+    <string name="balcony_solar_detail_section_title">Solar yield &amp; savings</string>
+    <string name="balcony_solar_detail_generation_ytd">This year</string>
+    <string name="balcony_solar_detail_generation_total">Measured period</string>
+    <string name="balcony_solar_detail_savings_label">Savings</string>
+    <string name="balcony_solar_detail_no_readings">Add at least two readings to calculate yield and euro savings.</string>
+    <string name="analytics_metric_generation">Generation</string>
+    <string name="analytics_metric_savings">Savings</string>
+    <string name="chart_header_generation">Generation (%1$s)</string>
+    <string name="chart_header_savings">Savings (€)</string>
+    <string name="chart_tooltip_savings">Savings:</string>
+    <string name="analytics_solar_auto_rate_banner">Automatically estimated via your active electricity tariff (%1$s). You can set a custom savings rate anytime in Contracts.</string>
+    <string name="analytics_solar_custom_rate_banner">Calculated with your custom balcony solar savings rate (%1$s).</string>
+    <string name="analytics_solar_empty_savings_title">No savings rate available yet</string>
+    <string name="analytics_solar_empty_savings_body">Add an active electricity contract for automatic calculation, or set a custom savings rate for %1$s in Contracts.</string>
+    <string name="analytics_switch_to_generation">Show generation</string>
+    <string name="contracts_solar_auto_title">Automatic savings rate</string>
+    <string name="contracts_solar_auto_detected">Uses your active electricity rate automatically (%1$s).</string>
+    <string name="contracts_solar_auto_none">No active electricity tariff found yet — once you add one, savings are calculated automatically.</string>
+    <string name="contracts_solar_optional_tip">Optional — without a custom rate, your active electricity rate is used automatically. Tip: Without a battery, use ~70% of your electricity rate.</string>
+    <string name="contracts_solar_set_custom_action">Set custom savings rate</string>
+    <string name="contracts_solar_custom_card_title">Custom savings rate</string>
+    <string name="contracts_solar_custom_card_subtitle">Overrides automatic electricity tariff fallback</string>
+    <string name="contracts_solar_tag_rate">Savings rate: %1$s</string>
+    <string name="contracts_solar_add_period">Add rate period</string>
+    <string name="tariff_form_solar_title_create">Custom savings rate</string>
+    <string name="tariff_form_solar_title_edit">Edit savings rate</string>
+    <string name="tariff_form_solar_rate_label">Effective savings rate (ct/kWh)</string>
+    <string name="tariff_form_solar_save">Save savings rate</string>
+    <string name="pdf_metric_generation">Generation</string>
+    <string name="pdf_solar_savings_label">Savings</string>
+    <string name="pdf_solar_rate_label">Savings rate</string>
+    <string name="pdf_solar_basis_label">Calculation basis</string>
+    <string name="pdf_solar_basis_auto">Auto (electricity tariff)</string>
+    <string name="pdf_solar_basis_custom">Custom rate</string>
+    <string name="pdf_solar_basis_none">No tariff rate</string>
+    <string name="pdf_summary_balcony_solar_savings">Balcony Solar savings (not included in total costs): %1$s</string>
 </resources>

@@ -34,6 +34,7 @@ sealed interface MeterPulseDestination {
     data class OcrScanner(
         val meterId: Long,
         val initialRegisterId: Long? = null,
+        val forMeterRound: Boolean = false,
     ) : MeterPulseDestination
 
     @Serializable
@@ -47,6 +48,12 @@ sealed interface MeterPulseDestination {
 
     @Serializable
     data class TariffSimulator(val contractId: Long) : MeterPulseDestination
+
+    @Serializable
+    data object MeterRound : MeterPulseDestination
+
+    @Serializable
+    data object QrScanner : MeterPulseDestination
 }
 
 data class TopLevelTab(

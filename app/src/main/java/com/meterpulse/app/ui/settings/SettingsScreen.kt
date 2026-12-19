@@ -37,6 +37,7 @@ import androidx.compose.material.icons.rounded.LinkOff
 import androidx.compose.material.icons.rounded.Lock
 import androidx.compose.material.icons.rounded.NotificationsActive
 import androidx.compose.material.icons.rounded.PictureAsPdf
+import androidx.compose.material.icons.rounded.QrCode2
 import androidx.compose.material.icons.rounded.Restore
 import androidx.compose.material.icons.rounded.Schedule
 import androidx.compose.material.icons.rounded.Sync
@@ -118,6 +119,7 @@ fun SettingsScreen(
     onDynamicColorToggled: (Boolean) -> Unit,
     onOpenCsvImport: () -> Unit,
     onOpenAnnualReport: () -> Unit = {},
+    onPrintAllQrLabels: () -> Unit = {},
     onOpenHomeAssistant: () -> Unit,
     onShowSnackbar: (String) -> Unit,
     viewModel: SettingsViewModel = hiltViewModel(),
@@ -491,6 +493,14 @@ fun SettingsScreen(
             )
             HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
             PortabilityActionRow(
+                icon = Icons.Rounded.QrCode2,
+                title = stringResource(R.string.qr_labels_settings_title),
+                subtitle = stringResource(R.string.qr_labels_settings_subtitle),
+                enabled = !uiState.isBusy,
+                onClick = onPrintAllQrLabels,
+            )
+            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+            PortabilityActionRow(
                 icon = Icons.Rounded.UploadFile,
                 title = stringResource(R.string.portability_csv_import_title),
                 subtitle = stringResource(R.string.portability_csv_import_subtitle),
@@ -628,11 +638,18 @@ fun SettingsScreen(
                     tint = MaterialTheme.colorScheme.onSurfaceVariant,
                     modifier = Modifier.size(18.dp),
                 )
-                Text(
-                    text = privacyBadge,
-                    style = MaterialTheme.typography.labelMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
+                Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                    Text(
+                        text = privacyBadge,
+                        style = MaterialTheme.typography.labelMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                    Text(
+                        text = stringResource(R.string.settings_app_version, BuildConfig.VERSION_NAME),
+                        style = MaterialTheme.typography.labelSmall.copy(fontFeatureSettings = "tnum"),
+                        color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.8f),
+                    )
+                }
             }
         }
     }

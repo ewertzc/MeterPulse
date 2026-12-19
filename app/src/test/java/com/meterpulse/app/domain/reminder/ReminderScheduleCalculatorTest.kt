@@ -321,4 +321,220 @@ class ReminderScheduleCalculatorTest {
         )
         assertEquals(setOf(activeKey), pruned)
     }
+
+    @Test
+    fun `contract with 2 tariff periods within same billing cycle emits strictly 1 billing cycle event`() {
+        val contractWithPriceChange = ContractWithPeriods(
+            contract = Contract(
+                id = 41L,
+                supplyPointId = 10L,
+                providerName = "EWR",
+                tariffName = "RWZ Wohnquartier",
+                billingCycleStartMonth = 1,
+                billingCycleStartDay = 1,
+                isActive = true,
+                createdAtEpochMillis = 100L,
+            ),
+            tariffPeriods = listOf(
+                TariffPeriod(
+                    id = 411L,
+                    contractId = 41L,
+                    validFrom = LocalDate.of(2026, 1, 1),
+                    validUntil = LocalDate.of(2026, 6, 30),
+                ),
+                TariffPeriod(
+                    id = 412L,
+                    contractId = 41L,
+                    validFrom = LocalDate.of(2026, 7, 1),
+                    validUntil = null,
+                ),
+            ),
+        )
+
+        val due = ReminderScheduleCalculator.findDueContractDeadlines(
+            contracts = listOf(contractWithPriceChange),
+            asOfDate = LocalDate.of(2026, 12, 14),
+            leadDays = 30,
+            activeSupplyPointIds = setOf(10L),
+        )
+
+        assertEquals(1, due.size)
+        assertEquals(ContractDeadlineKind.BILLING_CYCLE_END, due.single().kind)
+        assertEquals(LocalDate.of(2026, 12, 31), due.single().dueDate)
+        assertEquals(17L, due.single().daysRemaining)
+
+        // Cooldown: once marked notified, the same cycle end must not fire again on subsequent days.
+        val nextDayDue = ReminderScheduleCalculator.findDueContractDeadlines(
+            contracts = listOf(contractWithPriceChange),
+            asOfDate = LocalDate.of(2026, 12, 15),
+            leadDays = 30,
+            alreadyNotifiedKeys = setOf(due.single().eventKey),
+            activeSupplyPointIds = setOf(10L),
+        )
+        assertTrue(nextDayDue.isEmpty())
+    }
+
+    @Test
+    fun `archived meter contract, expired contract, and inactive contract with identical name emit 0 events`() {
+        val archivedMeterContract = ContractWithPeriods(
+            contract = Contract(
+                id = 51L,
+                supplyPointId = 99L, // archived meter -> not in activeSupplyPointIds
+                providerName = "EWR",
+                tariffName = "RWZ Wohnquartier",
+                billingCycleStartMonth = 1,
+                billingCycleStartDay = 1,
+                isActive = true,
+                createdAtEpochMillis = 10L,
+            ),
+            tariffPeriods = listOf(
+                TariffPeriod(
+                    id = 511L,
+                    contractId = 51L,
+                    validFrom = LocalDate.of(2025, 1, 1),
+                    validUntil = null,
+                ),
+            ),
+        )
+
+        val expiredButFlaggedActive = ContractWithPeriods(
+            contract = Contract(
+                id = 52L,
+                supplyPointId = 10L, // active supply point, but all tariff periods ended last year
+                providerName = "EWR",
+                tariffName = "RWZ Wohnquartier",
+                billingCycleStartMonth = 1,
+                billingCycleStartDay = 1,
+                isActive = true,
+                createdAtEpochMillis = 20L,
+            ),
+            tariffPeriods = listOf(
+                TariffPeriod(
+                    id = 521L,
+                    contractId = 52L,
+                    validFrom = LocalDate.of(2025, 1, 1),
+                    validUntil = LocalDate.of(2025, 12, 31),
+                ),
+            ),
+        )
+
+        val inactiveSameName = ContractWithPeriods(
+            contract = Contract(
+                id = 53L,
+                supplyPointId = 10L,
+                providerName = "EWR",
+                tariffName = "RWZ Wohnquartier",
+                billingCycleStartMonth = 1,
+                billingCycleStartDay = 1,
+                isActive = false,
+                createdAtEpochMillis = 30L,
+            ),
+            tariffPeriods = emptyList(),
+        )
+
+        val due = ReminderScheduleCalculator.findDueContractDeadlines(
+            contracts = listOf(archivedMeterContract, expiredButFlaggedActive, inactiveSameName),
+            asOfDate = LocalDate.of(2026, 12, 14),
+            leadDays = 30,
+            activeSupplyPointIds = setOf(10L),
+        )
+        assertTrue("Expected 0 events for archived/expired/inactive contracts, got $due", due.isEmpty())
+    }
+
+    @Test
+    fun `two distinct active contracts sharing cycle end emit 2 events with distinct notification IDs and deduplicate same-supply-point duplicate`() {
+        val basisstrom = ContractWithPeriods(
+            contract = Contract(
+                id = 61L,
+                supplyPointId = 1L,
+                providerName = "EWR",
+                tariffName = "Basisstrom",
+                billingCycleStartMonth = 1,
+                billingCycleStartDay = 1,
+                isActive = true,
+                createdAtEpochMillis = 100L,
+            ),
+            tariffPeriods = listOf(
+                TariffPeriod(
+                    id = 611L,
+                    contractId = 61L,
+                    validFrom = LocalDate.of(2026, 1, 1),
+                    validUntil = null,
+                ),
+            ),
+        )
+
+        val rwzCurrent = ContractWithPeriods(
+            contract = Contract(
+                id = 62L,
+                supplyPointId = 2L,
+                providerName = "EWR",
+                tariffName = "RWZ Wohnquartier",
+                billingCycleStartMonth = 1,
+                billingCycleStartDay = 1,
+                isActive = true,
+                createdAtEpochMillis = 200L,
+            ),
+            tariffPeriods = listOf(
+                TariffPeriod(
+                    id = 621L,
+                    contractId = 62L,
+                    validFrom = LocalDate.of(2026, 1, 1),
+                    validUntil = null,
+                ),
+            ),
+        )
+
+        // Duplicate or future successor on the same supplyPointId (2L) must NOT cause a 3rd notification.
+        val rwzDuplicateOrFuture = ContractWithPeriods(
+            contract = Contract(
+                id = 63L,
+                supplyPointId = 2L,
+                providerName = "EWR",
+                tariffName = "RWZ Wohnquartier",
+                billingCycleStartMonth = 1,
+                billingCycleStartDay = 1,
+                isActive = true,
+                createdAtEpochMillis = 150L,
+            ),
+            tariffPeriods = listOf(
+                TariffPeriod(
+                    id = 631L,
+                    contractId = 63L,
+                    validFrom = LocalDate.of(2027, 1, 1),
+                    validUntil = null,
+                ),
+            ),
+        )
+
+        // Archived meter's leftover active contract with same name must ALSO be excluded.
+        val rwzArchivedMeter = ContractWithPeriods(
+            contract = Contract(
+                id = 64L,
+                supplyPointId = 99L,
+                providerName = "EWR",
+                tariffName = "RWZ Wohnquartier",
+                billingCycleStartMonth = 1,
+                billingCycleStartDay = 1,
+                isActive = true,
+                createdAtEpochMillis = 50L,
+            ),
+            tariffPeriods = emptyList(),
+        )
+
+        val due = ReminderScheduleCalculator.findDueContractDeadlines(
+            contracts = listOf(basisstrom, rwzCurrent, rwzDuplicateOrFuture, rwzArchivedMeter),
+            asOfDate = LocalDate.of(2026, 12, 14),
+            leadDays = 30,
+            activeSupplyPointIds = setOf(1L, 2L),
+        )
+
+        assertEquals(2, due.size)
+        assertEquals(setOf(61L, 62L), due.map { it.contractId }.toSet())
+        assertEquals(2, due.map { it.eventKey }.toSet().size)
+
+        val notifIds = due.map { ReminderScheduleCalculator.notificationIdFor(it.contractId, it.kind) }.toSet()
+        assertEquals("Distinct active contracts must receive distinct notification IDs", 2, notifIds.size)
+        assertTrue(notifIds.all { it >= ReminderScheduleCalculator.NOTIFICATION_ID_CONTRACT_BASE })
+    }
 }

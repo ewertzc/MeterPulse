@@ -144,6 +144,10 @@ fun PrimaryAnalyticsChartCard(
         buckets.map { GermanNumberFormat.formatBucketAxisLabel(it.key, activeLocale) }
     }
     val unitHeaderText = when {
+        snapshot.isBalconySolarScope && snapshot.usesCurrencyPrimary ->
+            stringResource(R.string.chart_header_savings)
+        snapshot.isBalconySolarScope && snapshot.primaryUnit != null ->
+            stringResource(R.string.chart_header_generation, snapshot.primaryUnit.symbol)
         snapshot.usesCurrencyPrimary -> stringResource(R.string.chart_header_net_costs)
         snapshot.primaryUnit != null && snapshot.secondaryUnit != null ->
             stringResource(R.string.chart_header_usage_dual, snapshot.primaryUnit.symbol, snapshot.secondaryUnit.symbol)
@@ -439,7 +443,7 @@ fun PrimaryAnalyticsChartCard(
                 }
 
                 val marker = rememberAnalyticsMarker(
-                    formatter = remember(resources, activeLocale, buckets, snapshot.usesCurrencyPrimary, snapshot.primaryUnit, snapshot.secondaryUnit, snapshot.isDualTariffSplit, overlayMode) {
+                    formatter = remember(resources, activeLocale, buckets, snapshot.usesCurrencyPrimary, snapshot.isBalconySolarScope, snapshot.primaryUnit, snapshot.secondaryUnit, snapshot.isDualTariffSplit, overlayMode) {
                         DefaultCartesianMarker.ValueFormatter { _, targets ->
                             val xIdx = targets.firstOrNull()?.x?.roundToInt()
                             val bucket = xIdx?.let { buckets.getOrNull(it) }
@@ -449,6 +453,7 @@ fun PrimaryAnalyticsChartCard(
                                     locale = activeLocale,
                                     bucket = bucket,
                                     usesCurrency = snapshot.usesCurrencyPrimary,
+                                    isBalconySolar = snapshot.isBalconySolarScope,
                                     primaryUnit = snapshot.primaryUnit,
                                     secondaryUnit = snapshot.secondaryUnit,
                                     isDualTariff = snapshot.isDualTariffSplit,
@@ -540,10 +545,13 @@ fun PrimaryAnalyticsChartCard(
                 } else {
                     ChartLegendItem(
                         color = primaryAccent,
-                        label = if (snapshot.usesCurrencyPrimary) {
-                            stringResource(R.string.chart_header_net_costs)
-                        } else {
-                            snapshot.selectedSupplyPointName ?: stringResource(R.string.analytics_metric_consumption)
+                        label = when {
+                            snapshot.isBalconySolarScope && snapshot.usesCurrencyPrimary ->
+                                stringResource(R.string.chart_header_savings)
+                            snapshot.usesCurrencyPrimary ->
+                                stringResource(R.string.chart_header_net_costs)
+                            else ->
+                                snapshot.selectedSupplyPointName ?: stringResource(R.string.analytics_metric_consumption)
                         },
                     )
                 }
@@ -976,6 +984,7 @@ private fun formatPrimaryBucketTooltip(
     locale: Locale,
     bucket: AnalyticsBucketPoint,
     usesCurrency: Boolean,
+    isBalconySolar: Boolean,
     primaryUnit: MeasurementUnit?,
     secondaryUnit: MeasurementUnit?,
     isDualTariff: Boolean,
@@ -994,7 +1003,10 @@ private fun formatPrimaryBucketTooltip(
     return buildString {
         append(header)
         append('\n')
-        if (usesCurrency) {
+        if (usesCurrency && isBalconySolar) {
+            append("${resources.getString(R.string.chart_tooltip_savings)} ")
+            append(GermanNumberFormat.formatCurrency(bucket.primaryValue))
+        } else if (usesCurrency) {
             append("${resources.getString(R.string.chart_tooltip_net)} ")
             append(GermanNumberFormat.formatCurrency(bucket.primaryValue))
             bucket.costBreakdown?.let { bd ->

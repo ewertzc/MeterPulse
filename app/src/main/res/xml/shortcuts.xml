@@ -1,0 +1,34 @@
+<?xml version="1.0" encoding="utf-8"?>
+<shortcuts xmlns:android="http://schemas.android.com/apk/res/android">
+    <shortcut
+        android:shortcutId="scan_meter"
+        android:enabled="true"
+        android:icon="@drawable/ic_shortcut_scan"
+        android:shortcutShortLabel="@string/shortcut_scan_short"
+        android:shortcutLongLabel="@string/shortcut_scan_long">
+        <intent
+            android:action="com.meterpulse.app.action.LAUNCH_OPEN_SCANNER"
+            android:targetPackage="com.meterpulse.app"
+            android:targetClass="com.meterpulse.app.MainActivity">
+            <extra
+                android:name="com.meterpulse.app.extra.REMINDER_LAUNCH_ACTION"
+                android:value="OPEN_SCANNER" />
+        </intent>
+    </shortcut>
+
+    <shortcut
+        android:shortcutId="meter_round"
+        android:enabled="true"
+        android:icon="@drawable/ic_shortcut_round"
+        android:shortcutShortLabel="@string/shortcut_round_short"
+        android:shortcutLongLabel="@string/shortcut_round_long">
+        <intent
+            android:action="com.meterpulse.app.action.LAUNCH_OPEN_METER_ROUND"
+            android:targetPackage="com.meterpulse.app"
+            android:targetClass="com.meterpulse.app.MainActivity">
+            <extra
+                android:name="com.meterpulse.app.extra.REMINDER_LAUNCH_ACTION"
+                android:value="OPEN_METER_ROUND" />
+        </intent>
+    </shortcut>
+</shortcuts>

@@ -43,9 +43,11 @@ object MeterOcrParser {
         """(?i)\b[0-9]{1,5}(?:[.,][0-9]{1,3})?(?:\([0-9]{1,4}\))?(?:v|hz|a|va|var|imp/kwh|u/kwh|bar|pa|mbar|°c|dm3|dm³)\b""",
     )
     private val meterFlowSpecPattern = Regex("""(?i)\b(?:q3|qmax|qmin|qn|pn|dn|r|g|t|m)[=:\s-]?[0-9]{1,4}(?:[.,][0-9]{1,3})?\b""")
+    private val phaseIndicatorPattern = Regex("""(?i)\bL[123]\b""")
     private val serialLabelPattern = Regex("""(?i)^(?:nr\.?|no\.?|sn|s/n|id|fabr\.?|seriennr\.?|zähler-?nr\.?|bj\.?|baujahr|eich\.?|ce|typ|type|art\.?)$""")
     private val dinSerialPrefixPattern = Regex("""(?i)^[0-9][a-z]{2,4}[0-9a-z]{4,}$""")
     private val trailingUnitPattern = Regex("""(?i)(?:kwh|mwh|wh|m³|m3|bar)$""")
+    private val clippedTrailingEnergyUnitPattern = Regex("""(?i)(?:kw|k)$""")
     private val decimalNumberPattern = Regex("""^[0-9]{1,10}(?:[.,][0-9]{1,3})?$""")
     private val pureDigitsPattern = Regex("""^[0-9]{1,10}$""")
 
@@ -78,6 +80,14 @@ object MeterOcrParser {
         "1.8" to "1.8.0",
         "2.8" to "2.8.0",
     )
+
+    /**
+     * Left-clipped OBIS suffixes produced when the left border of the ROI cuts off the leading
+     * `"1."` or `"2."` of `"1.8.0"` / `"2.8.0"` / `"1.8.1"` / `"1.8.2"`.
+     * Discarded as non-readings only under strict left-edge / small-annotation / leading-token
+     * guards so genuine low decimal meter readings (e.g. `8,0 m³`) are never filtered.
+     */
+    private val clippedLeftObisSuffixes: Set<String> = setOf("8.0", "8.1", "8.2")
 
     private data class BoundedToken(
         val rawText: String,
@@ -178,6 +188,81 @@ object MeterOcrParser {
             detectedObisCodes = detectedObisSet.toList(),
             wasTruncated = truncated,
         )
+    }
+
+    /**
+     * Deterministically merges real OCR candidates from a winning pass ([primary]) and a runner-up
+     * pass ([secondary]) without ever inventing digits.
+     *
+     * Deduplicates by canonical value (`007573` == `7573`). Preserves [primary]'s top candidate
+     * (already arbitrated by [OcrPassArbiter]) unless [secondary] contains a strictly more plausible
+     * real reading (e.g., `PLAUSIBLE` beating `WARNING` / `IMPLAUSIBLE`).
+     */
+    fun mergePassResults(
+        primary: OcrParseResult,
+        secondary: OcrParseResult?,
+    ): OcrParseResult {
+        if (secondary == null || secondary.candidates.isEmpty()) return primary
+        if (primary.candidates.isEmpty()) return secondary
+
+        val mergedByKey = LinkedHashMap<String, OcrReadingCandidate>()
+        for (cand in primary.candidates) {
+            mergedByKey[cand.canonicalKey] = cand
+        }
+        for (cand in secondary.candidates) {
+            val existing = mergedByKey[cand.canonicalKey]
+            if (existing == null || isBetterMergedCandidate(cand, existing)) {
+                mergedByKey[cand.canonicalKey] = cand
+            }
+        }
+
+        val primaryTopKey = primary.topCandidate?.canonicalKey
+        val primaryTop = primaryTopKey?.let { mergedByKey[it] }
+        val primaryTopRank = primaryTop?.let { plausibilityRank(it.plausibilityStatus) } ?: -1
+
+        val sorted = mergedByKey.values
+            .sortedWith(
+                compareByDescending<OcrReadingCandidate> { plausibilityRank(it.plausibilityStatus) }
+                    .thenByDescending { cand ->
+                        primaryTop != null &&
+                            cand.canonicalKey == primaryTop.canonicalKey &&
+                            plausibilityRank(cand.plausibilityStatus) == primaryTopRank
+                    }
+                    .thenByDescending { it.score }
+                    .thenBy { it.inferredDecimal }
+                    .thenBy { it.value },
+            )
+            .take(MAX_OUTPUT_CANDIDATES)
+
+        val mergedObis = LinkedHashSet<String>().apply {
+            addAll(primary.detectedObisCodes)
+            addAll(secondary.detectedObisCodes)
+        }.toList()
+
+        return OcrParseResult(
+            candidates = sorted,
+            detectedObisCodes = mergedObis,
+            wasTruncated = primary.wasTruncated || secondary.wasTruncated,
+        )
+    }
+
+    private fun plausibilityRank(status: OcrPlausibilityStatus): Int = when (status) {
+        OcrPlausibilityStatus.PLAUSIBLE -> 3
+        OcrPlausibilityStatus.NO_HISTORY -> 2
+        OcrPlausibilityStatus.WARNING -> 1
+        OcrPlausibilityStatus.IMPLAUSIBLE -> 0
+    }
+
+    private fun isBetterMergedCandidate(
+        candidate: OcrReadingCandidate,
+        existing: OcrReadingCandidate,
+    ): Boolean {
+        val candRank = plausibilityRank(candidate.plausibilityStatus)
+        val existRank = plausibilityRank(existing.plausibilityStatus)
+        if (candRank != existRank) return candRank > existRank
+        if (candidate.score != existing.score) return candidate.score > existing.score
+        if (candidate.inferredDecimal != existing.inferredDecimal) return !candidate.inferredDecimal
+        return candidate.rawMatchedText.length > existing.rawMatchedText.length
     }
 
     private data class StructuredParseOutcome(
@@ -346,6 +431,19 @@ object MeterOcrParser {
                 if (matchedDotlessObis != null) {
                     detectedObisSet.add(matchedDotlessObis)
                     if (lineObisHint == null) lineObisHint = matchedDotlessObis
+                    parsedItems.add(ParsedLineItem(token, null, bt.bounds))
+                    continue
+                }
+
+                // Reject left-clipped OBIS suffixes ("8.0", "8.1", "8.2") without fabricating 1.8.0 vs 2.8.0.
+                if (isClippedLeftObisFragment(
+                        normalizedToken = normalized,
+                        bounds = bt.bounds,
+                        maxNumericHeight = maxNumericHeight,
+                        hasLargerNumericOnLine = hasLargerNumericOnLine,
+                        isFirstTokenOnLine = tokenIndex == 0,
+                    )
+                ) {
                     parsedItems.add(ParsedLineItem(token, null, bt.bounds))
                     continue
                 }
@@ -537,15 +635,17 @@ object MeterOcrParser {
             val mergedToken = mergedDigitsBuilder.toString()
             val mergedRawText = runTokens.joinToString(" ") { it.rawToken }
 
-            // Re-check merged result against dotless OBIS filter (catches split "18" + "." + "0" or "1" + "8" + "0" on left edge).
+            // Re-check merged result against dotless/clipped OBIS filter (catches split "18" + "." + "0",
+            // "1" + "8" + "0", or "8" + "." + "0" on the left edge).
+            val hasOtherLargerNumericOnLine = items.any { item ->
+                val n = item.normalizedToken
+                n != null && n.replace(".", "").length >= 4 && item !in runTokens
+            }
             val mergedDotlessObis = classifyDotlessObisArtifact(
                 normalizedToken = mergedToken,
                 bounds = unionBounds,
                 maxNumericHeight = maxNumericHeight,
-                hasLargerNumericOnLine = items.any { item ->
-                    val n = item.normalizedToken
-                    n != null && n.replace(".", "").length >= 4 && item !in runTokens
-                },
+                hasLargerNumericOnLine = hasOtherLargerNumericOnLine,
                 isFirstTokenOnLine = i == 0,
                 latestValue = latestValue,
                 context = context,
@@ -554,6 +654,18 @@ object MeterOcrParser {
             if (mergedDotlessObis != null) {
                 detectedObisSet.add(mergedDotlessObis)
                 if (effectiveLineObisHint == null) effectiveLineObisHint = mergedDotlessObis
+                i = cursor
+                continue
+            }
+
+            if (isClippedLeftObisFragment(
+                    normalizedToken = mergedToken,
+                    bounds = unionBounds,
+                    maxNumericHeight = maxNumericHeight,
+                    hasLargerNumericOnLine = hasOtherLargerNumericOnLine,
+                    isFirstTokenOnLine = i == 0,
+                )
+            ) {
                 i = cursor
                 continue
             }
@@ -783,6 +895,18 @@ object MeterOcrParser {
                     continue
                 }
 
+                if (isClippedLeftObisFragment(
+                        normalizedToken = normalized,
+                        bounds = null,
+                        maxNumericHeight = 0f,
+                        hasLargerNumericOnLine = hasLargerNumericOnLine,
+                        isFirstTokenOnLine = tokenIndex == 0,
+                    )
+                ) {
+                    normalizedTokens.add(null)
+                    continue
+                }
+
                 normalizedTokens.add(normalized)
                 emitTokenCandidates(
                     rawToken = token,
@@ -865,6 +989,28 @@ object MeterOcrParser {
         return null
     }
 
+    /**
+     * Identifies left-edge clipped OBIS suffixes (`"8.0"`, `"8.1"`, `"8.2"` from `"1.8.0"`/`"2.8.0"`)
+     * strictly when spatial/line context proves they are edge annotations rather than genuine readings.
+     */
+    private fun isClippedLeftObisFragment(
+        normalizedToken: String,
+        bounds: NormalizedRect?,
+        maxNumericHeight: Float,
+        hasLargerNumericOnLine: Boolean,
+        isFirstTokenOnLine: Boolean,
+    ): Boolean {
+        if (normalizedToken !in clippedLeftObisSuffixes) return false
+        if (bounds != null) {
+            val isLeftMargin = bounds.left < 0.26f && bounds.centerX < 0.34f
+            val isMuchSmaller = maxNumericHeight > 0f && bounds.height < maxNumericHeight * 0.72f
+            if (isMuchSmaller) return true
+            if (isLeftMargin && (bounds.height < 0.42f || hasLargerNumericOnLine)) return true
+            return false
+        }
+        return isFirstTokenOnLine && hasLargerNumericOnLine
+    }
+
     private fun trimTokenDelimiters(rawToken: String): String =
         rawToken.trim().trim('(', ')', '[', ']', '{', '}', ';', ':', '"', '\'', '*')
 
@@ -889,6 +1035,7 @@ object MeterOcrParser {
         result = timePattern.replace(result, " ")
         result = electricalSpecPattern.replace(result, " ")
         result = meterFlowSpecPattern.replace(result, " ")
+        result = phaseIndicatorPattern.replace(result, " ")
         return result
     }
 
@@ -929,8 +1076,15 @@ object MeterOcrParser {
     internal fun normalizeNumericToken(rawToken: String): String? {
         if (rawToken.isEmpty() || rawToken.length > 20) return null
 
-        // Strip trailing unit glued directly to digits (e.g., "12345,6kWh" or "04521m3").
-        val unitStripped = trailingUnitPattern.replace(rawToken, "")
+        // Strip trailing unit glued directly to digits (e.g., "12345,6kWh", "04521m3", or
+        // right-edge clipped "007573k" / "007573kw" when preceded by >= 3 characters).
+        var unitStripped = trailingUnitPattern.replace(rawToken, "")
+        if (unitStripped == rawToken) {
+            val clippedStripped = clippedTrailingEnergyUnitPattern.replace(rawToken, "")
+            if (clippedStripped != rawToken && clippedStripped.length >= 3) {
+                unitStripped = clippedStripped
+            }
+        }
         if (unitStripped.isEmpty() || unitStripped.length > 16) return null
 
         // Count real digits vs confusable chars; reject immediately on non-confusable letters.
