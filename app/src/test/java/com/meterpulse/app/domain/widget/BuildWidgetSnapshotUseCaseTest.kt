@@ -218,17 +218,50 @@ class BuildWidgetSnapshotUseCaseTest {
     }
 
     @Test
-    fun `remote views bitmap payload budget stays strictly under 300 KB for SizeMode Exact`() {
+    fun `remote views bitmap payload budget stays strictly under 300 KB for standard and 320 KB for ExtraWide`() {
         val maxPayloadBytes = WidgetGraphicSpecs.totalBitmapPayloadBytes(
             hasRing = true,
             sparklineCount = WidgetGraphicSpecs.MAX_SPARKLINES_PER_WIDGET,
+            extraWideSparklines = false,
         )
         assertEquals(195_840, WidgetGraphicSpecs.ringBitmapBytes())
         assertEquals(13_312, WidgetGraphicSpecs.sparklineBitmapBytes())
         assertEquals(249_088, maxPayloadBytes)
         assertTrue(
-            "Widget bitmap IPC payload ($maxPayloadBytes B) must stay under ${WidgetGraphicSpecs.MAX_REMOTE_VIEWS_BITMAP_BUDGET_BYTES} B",
+            "Standard widget bitmap IPC payload ($maxPayloadBytes B) must stay under ${WidgetGraphicSpecs.MAX_REMOTE_VIEWS_BITMAP_BUDGET_BYTES} B",
             maxPayloadBytes <= WidgetGraphicSpecs.MAX_REMOTE_VIEWS_BITMAP_BUDGET_BYTES,
+        )
+
+        val extraWidePayloadBytes = WidgetGraphicSpecs.totalBitmapPayloadBytes(
+            hasRing = true,
+            sparklineCount = WidgetGraphicSpecs.MAX_SPARKLINES_PER_WIDGET,
+            extraWideSparklines = true,
+        )
+        assertEquals(21_504, WidgetGraphicSpecs.extraWideSparklineBitmapBytes())
+        assertEquals(281_856, extraWidePayloadBytes)
+        assertTrue(
+            "ExtraWide widget bitmap IPC payload ($extraWidePayloadBytes B) must stay under ${WidgetGraphicSpecs.MAX_EXTRA_WIDE_REMOTE_VIEWS_BITMAP_BUDGET_BYTES} B",
+            extraWidePayloadBytes <= WidgetGraphicSpecs.MAX_EXTRA_WIDE_REMOTE_VIEWS_BITMAP_BUDGET_BYTES,
+        )
+    }
+
+    @Test
+    fun `WidgetLegendLayout chunks 1 to 4 mediums cleanly into max 2 items per row`() {
+        assertEquals(emptyList<List<String>>(), WidgetLegendLayout.chunkLegendRows(emptyList<String>()))
+        assertEquals(listOf(listOf("E")), WidgetLegendLayout.chunkLegendRows(listOf("E")))
+        assertEquals(listOf(listOf("E", "G")), WidgetLegendLayout.chunkLegendRows(listOf("E", "G")))
+        assertEquals(
+            listOf(listOf("E", "G"), listOf("W")),
+            WidgetLegendLayout.chunkLegendRows(listOf("E", "G", "W")),
+        )
+        assertEquals(
+            listOf(listOf("E", "G"), listOf("W", "H")),
+            WidgetLegendLayout.chunkLegendRows(listOf("E", "G", "W", "H")),
+        )
+        // > 4 mediums are capped at 4 items across 2 rows
+        assertEquals(
+            listOf(listOf("E", "G"), listOf("W", "H")),
+            WidgetLegendLayout.chunkLegendRows(listOf("E", "G", "W", "H", "PV")),
         )
     }
 

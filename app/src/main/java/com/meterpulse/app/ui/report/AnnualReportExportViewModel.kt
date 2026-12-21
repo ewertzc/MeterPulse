@@ -3,7 +3,7 @@ package com.meterpulse.app.ui.report
 import android.net.Uri
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
-import com.meterpulse.app.data.report.AnnualReportExportRepository
+import com.meterpulse.app.data.report.AnnualReportPdfExporter
 import com.meterpulse.app.data.report.PdfExportResult
 import com.meterpulse.app.domain.model.ContractWithPeriods
 import com.meterpulse.app.domain.model.MeterType
@@ -11,6 +11,7 @@ import com.meterpulse.app.domain.model.MeterWithRegisters
 import com.meterpulse.app.domain.model.Reading
 import com.meterpulse.app.domain.report.AnnualReportData
 import com.meterpulse.app.domain.report.BuildAnnualReportUseCase
+import com.meterpulse.app.domain.report.ReportComparisonSpec
 import com.meterpulse.app.domain.report.ReportPeriodSpec
 import com.meterpulse.app.domain.report.ReportScope
 import com.meterpulse.app.domain.repository.ContractRepository
@@ -42,11 +43,31 @@ data class AnnualReportSheetState(
     val selectedPeriod: ReportPeriodSpec = ReportPeriodSpec.CurrentBillingCycle,
     val selectedScope: ReportScope = ReportScope.AllActiveMeters,
     val availableYears: List<Int> = emptyList(),
+    val availableComparisonYears: List<Int> = emptyList(),
+    val selectedComparisonYears: Set<Int> = emptySet(),
+    val comparePreviousCycle: Boolean = false,
+    val hasPreviousCycleData: Boolean = false,
     val activeMeters: List<ReportMeterOption> = emptyList(),
     val suggestedFileName: String = "MeterPulse-Report.pdf",
 ) {
     val canExport: Boolean
         get() = !isExporting && activeMeters.isNotEmpty()
+
+    val allComparisonYearsSelected: Boolean
+        get() = availableComparisonYears.isNotEmpty() &&
+            availableComparisonYears.all { it in selectedComparisonYears }
+
+    val effectiveComparisonSpec: ReportComparisonSpec
+        get() = when (selectedPeriod) {
+            is ReportPeriodSpec.CalendarYear -> {
+                val filtered = selectedComparisonYears.filter { it != selectedPeriod.year }.toSet()
+                if (filtered.isEmpty()) ReportComparisonSpec.None else ReportComparisonSpec.CalendarYears(filtered)
+            }
+
+            ReportPeriodSpec.CurrentBillingCycle -> {
+                if (comparePreviousCycle) ReportComparisonSpec.PreviousBillingCycle else ReportComparisonSpec.None
+            }
+        }
 }
 
 sealed interface AnnualReportExportEvent {
@@ -67,6 +88,10 @@ private data class ReportDialogControls(
     val isExporting: Boolean = false,
     val selectedPeriod: ReportPeriodSpec? = null,
     val selectedScope: ReportScope = ReportScope.AllActiveMeters,
+    /** `null` = resolve smart default (`primaryYear - 1` if measured data exists). */
+    val selectedComparisonYears: Set<Int>? = null,
+    /** `null` = resolve smart default (`true` if previous billing cycle has measured data). */
+    val comparePreviousCycle: Boolean? = null,
 )
 
 @HiltViewModel
@@ -74,7 +99,7 @@ class AnnualReportExportViewModel @Inject constructor(
     meterRepository: MeterRepository,
     readingRepository: ReadingRepository,
     contractRepository: ContractRepository,
-    private val exportRepository: AnnualReportExportRepository,
+    private val exportRepository: AnnualReportPdfExporter,
     private val timeProvider: TimeProvider,
 ) : ViewModel() {
 
@@ -111,6 +136,56 @@ class AnnualReportExportViewModel @Inject constructor(
             is ReportScope.SingleMeter ->
                 if (activeMeters.any { it.meterId == s.meterId }) s else ReportScope.AllActiveMeters
         }
+
+        val availableComparisonYears = when (effectivePeriod) {
+            is ReportPeriodSpec.CalendarYear -> years.filter { it != effectivePeriod.year }
+            ReportPeriodSpec.CurrentBillingCycle -> emptyList()
+        }
+        val selectedComparisonYears = when (effectivePeriod) {
+            is ReportPeriodSpec.CalendarYear -> {
+                val raw = ctrl.selectedComparisonYears ?: BuildAnnualReportUseCase.resolveDefaultComparisonYears(
+                    allMeters = meters,
+                    allReadings = readings,
+                    scope = effectiveScope,
+                    primaryYear = effectivePeriod.year,
+                    availableYears = years,
+                    asOfDate = today,
+                )
+                raw.filter { it in availableComparisonYears }.toSet()
+            }
+
+            ReportPeriodSpec.CurrentBillingCycle -> emptySet()
+        }
+
+        val hasPrevCycleData = if (activeMeters.isNotEmpty()) {
+            BuildAnnualReportUseCase.hasMeasuredDataForPreviousCycle(
+                allMeters = meters,
+                allReadings = readings,
+                allContracts = contracts,
+                scope = effectiveScope,
+                asOfDate = today,
+            )
+        } else {
+            false
+        }
+        val comparePreviousCycle = ctrl.comparePreviousCycle ?: hasPrevCycleData
+
+        val effectiveComparisonSpec = when (effectivePeriod) {
+            is ReportPeriodSpec.CalendarYear ->
+                if (selectedComparisonYears.isEmpty()) {
+                    ReportComparisonSpec.None
+                } else {
+                    ReportComparisonSpec.CalendarYears(selectedComparisonYears)
+                }
+
+            ReportPeriodSpec.CurrentBillingCycle ->
+                if (comparePreviousCycle) {
+                    ReportComparisonSpec.PreviousBillingCycle
+                } else {
+                    ReportComparisonSpec.None
+                }
+        }
+
         val singleMeterName = (effectiveScope as? ReportScope.SingleMeter)?.let { scope ->
             activeMeters.firstOrNull { it.meterId == scope.meterId }?.meterName
         }
@@ -121,12 +196,17 @@ class AnnualReportExportViewModel @Inject constructor(
             selectedPeriod = effectivePeriod,
             selectedScope = effectiveScope,
             availableYears = years,
+            availableComparisonYears = availableComparisonYears,
+            selectedComparisonYears = selectedComparisonYears,
+            comparePreviousCycle = comparePreviousCycle,
+            hasPreviousCycleData = hasPrevCycleData,
             activeMeters = activeMeters,
             suggestedFileName = BuildAnnualReportUseCase.buildSuggestedFileName(
                 periodSpec = effectivePeriod,
                 scope = effectiveScope,
                 singleMeterName = singleMeterName,
                 asOfDate = today,
+                comparisonSpec = effectiveComparisonSpec,
             ),
         )
     }.stateIn(
@@ -149,6 +229,8 @@ class AnnualReportExportViewModel @Inject constructor(
             isExporting = false,
             selectedPeriod = initialPeriod,
             selectedScope = initialScope,
+            selectedComparisonYears = null,
+            comparePreviousCycle = null,
         )
     }
 
@@ -158,7 +240,42 @@ class AnnualReportExportViewModel @Inject constructor(
     }
 
     fun selectPeriod(periodSpec: ReportPeriodSpec) {
-        controls.update { it.copy(selectedPeriod = periodSpec) }
+        controls.update {
+            it.copy(
+                selectedPeriod = periodSpec,
+                selectedComparisonYears = null,
+                comparePreviousCycle = null,
+            )
+        }
+    }
+
+    fun toggleComparisonYear(year: Int) {
+        val state = uiState.value
+        if (state.selectedPeriod !is ReportPeriodSpec.CalendarYear) return
+        if (year !in state.availableComparisonYears) return
+        val updated = if (year in state.selectedComparisonYears) {
+            state.selectedComparisonYears - year
+        } else {
+            state.selectedComparisonYears + year
+        }
+        controls.update { it.copy(selectedComparisonYears = updated) }
+    }
+
+    fun toggleAllComparisonYears() {
+        val state = uiState.value
+        if (state.selectedPeriod !is ReportPeriodSpec.CalendarYear) return
+        val available = state.availableComparisonYears
+        if (available.isEmpty()) return
+        val updated = if (state.allComparisonYearsSelected) {
+            emptySet()
+        } else {
+            available.toSet()
+        }
+        controls.update { it.copy(selectedComparisonYears = updated) }
+    }
+
+    fun setComparePreviousCycle(enabled: Boolean) {
+        controls.update { it.copy(comparePreviousCycle = enabled) }
     }
 
     fun selectScope(scope: ReportScope) {
@@ -243,6 +360,7 @@ class AnnualReportExportViewModel @Inject constructor(
             periodSpec = state.selectedPeriod,
             scope = state.selectedScope,
             asOfDate = timeProvider.today(),
+            comparisonSpec = state.effectiveComparisonSpec,
         )
     }
 }

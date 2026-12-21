@@ -18,6 +18,15 @@ sealed interface PdfExportResult {
     data class Failure(val reason: String?) : PdfExportResult
 }
 
+interface AnnualReportPdfExporter {
+    suspend fun exportToSafUri(
+        destinationUri: Uri,
+        report: AnnualReportData,
+    ): PdfExportResult
+
+    suspend fun prepareShareablePdf(report: AnnualReportData): PdfExportResult
+}
+
 /**
  * Handles saving generated PDF reports via Android SAF (`ACTION_CREATE_DOCUMENT`) and sharing
  * via a strictly isolated `FileProvider` directory (`cacheDir/shared_reports/`), automatically
@@ -27,9 +36,9 @@ sealed interface PdfExportResult {
 class AnnualReportExportRepository @Inject constructor(
     @param:ApplicationContext private val context: Context,
     private val renderer: AnnualReportPdfRenderer,
-) {
+) : AnnualReportPdfExporter {
 
-    suspend fun exportToSafUri(
+    override suspend fun exportToSafUri(
         destinationUri: Uri,
         report: AnnualReportData,
     ): PdfExportResult = withContext(Dispatchers.IO) {
@@ -46,7 +55,7 @@ class AnnualReportExportRepository @Inject constructor(
         }
     }
 
-    suspend fun prepareShareablePdf(report: AnnualReportData): PdfExportResult = withContext(Dispatchers.IO) {
+    override suspend fun prepareShareablePdf(report: AnnualReportData): PdfExportResult = withContext(Dispatchers.IO) {
         runCatching {
             val shareDir = File(context.cacheDir, SHARED_REPORTS_DIR).apply {
                 if (!exists()) mkdirs()

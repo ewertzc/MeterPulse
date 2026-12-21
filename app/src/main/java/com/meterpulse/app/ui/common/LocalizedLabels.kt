@@ -15,6 +15,7 @@ import com.meterpulse.app.domain.model.MeterType
 import com.meterpulse.app.domain.model.RegisterRole
 import com.meterpulse.app.domain.model.ThemeMode
 import com.meterpulse.app.domain.model.UtilityMedium
+import com.meterpulse.app.domain.report.HandoverReason
 
 @StringRes
 fun AnalyticsGranularity.labelRes(): Int = when (this) {
@@ -86,6 +87,14 @@ fun RegisterRole.shortLabelRes(): Int = when (this) {
     RegisterRole.GAS_VOLUME -> R.string.register_role_short_gas
     RegisterRole.HEAT_ENERGY -> R.string.register_role_short_heat
     RegisterRole.WATER_VOLUME -> R.string.register_role_short_water
+}
+
+@StringRes
+fun HandoverReason.labelRes(): Int = when (this) {
+    HandoverReason.MOVE_IN -> R.string.handover_reason_move_in
+    HandoverReason.MOVE_OUT -> R.string.handover_reason_move_out
+    HandoverReason.METER_REPLACEMENT -> R.string.handover_reason_meter_replacement
+    HandoverReason.GENERAL -> R.string.handover_reason_general
 }
 
 @StringRes

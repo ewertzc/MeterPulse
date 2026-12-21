@@ -27,6 +27,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.CompareArrows
 import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
+import androidx.compose.material.icons.automirrored.rounded.ReceiptLong
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.CheckCircle
@@ -108,6 +109,7 @@ fun ContractsScreen(
     onNavigateToOverview: () -> Unit,
     onOpenProviderReport: () -> Unit = {},
     onCompareTariff: (contractId: Long) -> Unit = {},
+    onCheckBill: (contractId: Long) -> Unit = {},
 ) {
     if (!uiState.isLoading && uiState.groups.isEmpty() && uiState.pastContracts.isEmpty() && uiState.archivedGroups.isEmpty()) {
         Column(
@@ -207,6 +209,7 @@ fun ContractsScreen(
                 },
                 onDeleteTariffPeriod = onDeleteTariffPeriod,
                 onCompareTariff = onCompareTariff,
+                onCheckBill = onCheckBill,
             )
         }
 
@@ -261,6 +264,7 @@ fun ContractsScreen(
                         meterContextLabel = meter.name,
                         isExpired = true,
                         allowCompareTariff = false,
+                        allowBillCheck = !meter.meterType.isBalconySolar,
                         prepaymentRecommendation = null,
                         onEditContract = { onEditContract(item.contractWithPeriods.contract) },
                         onDeleteContract = { onDeleteContract(item.contractWithPeriods.contract) },
@@ -271,6 +275,7 @@ fun ContractsScreen(
                             onEditTariffPeriod(item.contractWithPeriods.contract, period, meter.meterType)
                         },
                         onDeleteTariffPeriod = onDeleteTariffPeriod,
+                        onCheckBill = { onCheckBill(item.contractWithPeriods.contract.id) },
                     )
                 }
             }
@@ -333,6 +338,7 @@ fun ContractsScreen(
                             onEditTariffPeriod(contract, period, group.primaryMeter.meter.meterType)
                         },
                         onDeleteTariffPeriod = onDeleteTariffPeriod,
+                        onCheckBill = onCheckBill,
                     )
                 }
             }
@@ -351,6 +357,7 @@ private fun SupplyPointContractsSection(
     onEditTariffPeriod: (Contract, TariffPeriod) -> Unit,
     onDeleteTariffPeriod: (TariffPeriod) -> Unit,
     onCompareTariff: (contractId: Long) -> Unit = {},
+    onCheckBill: (contractId: Long) -> Unit = {},
 ) {
     val meter = group.primaryMeter.meter
     val semantic = MeterPulseThemeTokens.semanticColors
@@ -486,6 +493,7 @@ private fun SupplyPointContractsSection(
                     meterType = meter.meterType,
                     isExpired = false,
                     allowCompareTariff = !isArchived && cwp.contract.isActive && !meter.meterType.isBalconySolar,
+                    allowBillCheck = !meter.meterType.isBalconySolar,
                     prepaymentRecommendation = if (meter.meterType.isBalconySolar) null else group.prepaymentRecommendationFor(cwp.contract.id),
                     onEditContract = { onEditContract(cwp.contract) },
                     onDeleteContract = { onDeleteContract(cwp.contract) },
@@ -493,6 +501,7 @@ private fun SupplyPointContractsSection(
                     onEditTariffPeriod = { period -> onEditTariffPeriod(cwp.contract, period) },
                     onDeleteTariffPeriod = onDeleteTariffPeriod,
                     onCompareTariff = { onCompareTariff(cwp.contract.id) },
+                    onCheckBill = { onCheckBill(cwp.contract.id) },
                 )
             }
         }
@@ -507,6 +516,7 @@ private fun ContractCard(
     meterContextLabel: String? = null,
     isExpired: Boolean = false,
     allowCompareTariff: Boolean = true,
+    allowBillCheck: Boolean = false,
     prepaymentRecommendation: PrepaymentRecommendation? = null,
     onEditContract: () -> Unit,
     onDeleteContract: () -> Unit,
@@ -514,6 +524,7 @@ private fun ContractCard(
     onEditTariffPeriod: (TariffPeriod) -> Unit,
     onDeleteTariffPeriod: (TariffPeriod) -> Unit,
     onCompareTariff: () -> Unit = {},
+    onCheckBill: () -> Unit = {},
 ) {
     val contract = contractWithPeriods.contract
     val sortedPeriods = contractWithPeriods.tariffPeriods.sortedByDescending { it.validFrom }
@@ -681,7 +692,63 @@ private fun ContractCard(
                 )
             }
 
-            if (!isExpired && allowCompareTariff && contract.isActive) {
+            val showCompareAction = !isExpired && allowCompareTariff && contract.isActive
+            val showBillCheckAction = allowBillCheck && !isBalconySolar
+            if (showCompareAction && showBillCheckAction) {
+                FlowRow(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    FilledTonalButton(
+                        onClick = onCheckBill,
+                        modifier = Modifier.defaultMinSize(minHeight = 48.dp),
+                        contentPadding = PaddingValues(horizontal = 14.dp, vertical = 10.dp),
+                    ) {
+                        Icon(
+                            imageVector = Icons.AutoMirrored.Rounded.ReceiptLong,
+                            contentDescription = null,
+                            modifier = Modifier.size(18.dp),
+                        )
+                        Text(
+                            text = stringResource(R.string.contracts_check_bill_action),
+                            modifier = Modifier.padding(start = 8.dp),
+                        )
+                    }
+                    OutlinedButton(
+                        onClick = onCompareTariff,
+                        modifier = Modifier.defaultMinSize(minHeight = 48.dp),
+                        contentPadding = PaddingValues(horizontal = 14.dp, vertical = 10.dp),
+                    ) {
+                        Icon(
+                            imageVector = Icons.AutoMirrored.Rounded.CompareArrows,
+                            contentDescription = null,
+                            modifier = Modifier.size(18.dp),
+                        )
+                        Text(
+                            text = stringResource(R.string.contracts_compare_tariff_action),
+                            modifier = Modifier.padding(start = 8.dp),
+                        )
+                    }
+                }
+            } else if (showBillCheckAction) {
+                FilledTonalButton(
+                    onClick = onCheckBill,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .defaultMinSize(minHeight = 48.dp),
+                ) {
+                    Icon(
+                        imageVector = Icons.AutoMirrored.Rounded.ReceiptLong,
+                        contentDescription = null,
+                        modifier = Modifier.size(18.dp),
+                    )
+                    Text(
+                        text = stringResource(R.string.contracts_check_bill_action),
+                        modifier = Modifier.padding(start = 8.dp),
+                    )
+                }
+            } else if (showCompareAction) {
                 OutlinedButton(
                     onClick = onCompareTariff,
                     modifier = Modifier
@@ -1757,7 +1824,7 @@ private fun DocumentScanPrefillSection(
 }
 
 @Composable
-private fun DocumentScanSourceDialog(
+internal fun DocumentScanSourceDialog(
     onDismiss: () -> Unit,
     onPickFile: () -> Unit,
     onTakePhoto: () -> Unit,

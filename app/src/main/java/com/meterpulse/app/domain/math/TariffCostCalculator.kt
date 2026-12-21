@@ -590,6 +590,43 @@ object TariffCostCalculator {
     }
 
     /**
+     * Computes deterministic expected prepayments (`Soll-Abschläge`) for [range] across [contracts]
+     * using exact calendar-month fractions scaled by each contract's `prepaymentMonthsPerYear / 12`
+     * schedule (consistent with [PrepaymentProjectionEngine] and annual PDF reports).
+     *
+     * Returns `null` when no non-overlapping tariff period covers any part of [range].
+     */
+    fun calculateExpectedPrepayments(
+        range: DateRange,
+        contracts: List<ContractWithPeriods>,
+    ): BigDecimal? {
+        if (contracts.isEmpty()) return null
+        val (resolved, overlaps) = resolveAndValidatePeriods(contracts)
+        if (resolved.isEmpty() || overlaps.isNotEmpty()) return null
+        val slices = partitionRangeByPeriods(range, resolved)
+        if (slices.isEmpty()) return null
+
+        var total = BigDecimal.ZERO
+        for ((sliceRange, item) in slices) {
+            if (item.period.monthlyPrepaymentEur <= BigDecimal.ZERO) continue
+            val monthFraction = calendarMonthFraction(sliceRange)
+            val annualScale = BigDecimal
+                .valueOf(item.contract.prepaymentMonthsPerYear.toLong())
+                .divide(
+                    DomainMathConfig.TWELVE,
+                    DomainMathConfig.INTERMEDIATE_SCALE,
+                    DomainMathConfig.ROUNDING_MODE,
+                )
+            total = total.add(
+                item.period.monthlyPrepaymentEur
+                    .multiply(monthFraction)
+                    .multiply(annualScale),
+            )
+        }
+        return total.roundCurrency()
+    }
+
+    /**
      * Partitions [range] into sorted contiguous slices covered by a single [ResolvedTariffPeriod].
      */
     internal fun partitionRangeByPeriods(

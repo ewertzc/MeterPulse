@@ -43,14 +43,18 @@ import androidx.glance.layout.size
 import androidx.glance.layout.width
 import androidx.glance.text.FontWeight
 import androidx.glance.text.Text
+import androidx.glance.text.TextAlign
 import androidx.glance.text.TextStyle
 import com.meterpulse.app.R
 import com.meterpulse.app.data.reminder.ReminderIntents
 import com.meterpulse.app.data.reminder.ReminderLaunchAction
+import com.meterpulse.app.domain.math.GaugeArcSegment
 import com.meterpulse.app.domain.math.PrepaymentTrafficLight
+import com.meterpulse.app.domain.model.MeasurementUnit
 import com.meterpulse.app.domain.model.ThemeMode
 import com.meterpulse.app.domain.widget.BuildWidgetSnapshotUseCase
 import com.meterpulse.app.domain.widget.WidgetGraphicSpecs
+import com.meterpulse.app.domain.widget.WidgetLegendLayout
 import com.meterpulse.app.domain.widget.WidgetMeterRow
 import com.meterpulse.app.domain.widget.WidgetSnapshot
 import com.meterpulse.app.ui.common.GermanNumberFormat
@@ -88,12 +92,17 @@ class MeterPulseGlanceWidget : GlanceAppWidget() {
         val dataFlow = observeSnapshotAndGraphics(appContext)
         provideContent {
             val loaded by dataFlow.collectAsState(initial = initial)
-            key(loaded.themeMode, loaded.isDark) {
+            val isExtraWide = LocalSize.current.width >= EXTRA_WIDE_MIN_WIDTH
+            key(loaded.themeMode, loaded.isDark, isExtraWide) {
                 MeterPulseWidgetContent(
                     snapshot = loaded.snapshot,
                     palette = WidgetPalette(loaded.themeMode),
                     ringBitmap = loaded.ringBitmap,
-                    sparklinesByMeterId = loaded.sparklinesByMeterId,
+                    sparklinesByMeterId = if (isExtraWide) {
+                        loaded.extraWideSparklinesByMeterId
+                    } else {
+                        loaded.sparklinesByMeterId
+                    },
                 )
             }
         }
@@ -133,6 +142,7 @@ class MeterPulseGlanceWidget : GlanceAppWidget() {
                         isDark = WidgetChartBitmapRenderer.isDarkTheme(context, ThemeMode.SYSTEM),
                         ringBitmap = null,
                         sparklinesByMeterId = emptyMap(),
+                        extraWideSparklinesByMeterId = emptyMap(),
                     ),
                 )
             }
@@ -172,6 +182,7 @@ class MeterPulseGlanceWidget : GlanceAppWidget() {
                     isDark = WidgetChartBitmapRenderer.isDarkTheme(context, ThemeMode.SYSTEM),
                     ringBitmap = null,
                     sparklinesByMeterId = emptyMap(),
+                    extraWideSparklinesByMeterId = emptyMap(),
                 )
             }
         }
@@ -201,6 +212,24 @@ class MeterPulseGlanceWidget : GlanceAppWidget() {
                         points = row.sparklinePoints,
                         medium = row.medium,
                         isDark = input.isDark,
+                        widthPx = WidgetGraphicSpecs.SPARKLINE_WIDTH_PX,
+                        heightPx = WidgetGraphicSpecs.SPARKLINE_HEIGHT_PX,
+                    )?.let { bmp -> row.meterId to bmp }
+                }
+                .toMap()
+        } else {
+            emptyMap()
+        }
+        val extraWideSparklines = if (snapshot.hasMeters) {
+            snapshot.meterRows
+                .take(WidgetGraphicSpecs.MAX_SPARKLINES_PER_WIDGET)
+                .mapNotNull { row ->
+                    WidgetChartBitmapRenderer.renderSparklineBitmap(
+                        points = row.sparklinePoints,
+                        medium = row.medium,
+                        isDark = input.isDark,
+                        widthPx = WidgetGraphicSpecs.EXTRA_WIDE_SPARKLINE_WIDTH_PX,
+                        heightPx = WidgetGraphicSpecs.EXTRA_WIDE_SPARKLINE_HEIGHT_PX,
                     )?.let { bmp -> row.meterId to bmp }
                 }
                 .toMap()
@@ -214,6 +243,7 @@ class MeterPulseGlanceWidget : GlanceAppWidget() {
             isDark = input.isDark,
             ringBitmap = ringBitmap,
             sparklinesByMeterId = sparklines,
+            extraWideSparklinesByMeterId = extraWideSparklines,
         )
     }
 
@@ -295,10 +325,13 @@ class MeterPulseGlanceWidget : GlanceAppWidget() {
         val isDark: Boolean,
         val ringBitmap: Bitmap?,
         val sparklinesByMeterId: Map<Long, Bitmap>,
+        val extraWideSparklinesByMeterId: Map<Long, Bitmap>,
     )
 
     companion object {
         internal val WIDE_MIN_WIDTH = 225.dp
+        internal val EXTRA_WIDE_MIN_WIDTH = 440.dp
+        internal val EXTRA_WIDE_SPACIOUS_WIDTH = 500.dp
         internal val TALL_MIN_HEIGHT = 165.dp
 
         private val refreshTrigger = MutableStateFlow(0L)
@@ -345,6 +378,8 @@ private fun MeterPulseWidgetContent(
     val context = LocalContext.current
     val size = LocalSize.current
     val isWide = size.width >= MeterPulseGlanceWidget.WIDE_MIN_WIDTH
+    val isExtraWide = size.width >= MeterPulseGlanceWidget.EXTRA_WIDE_MIN_WIDTH
+    val isExtraWideSpacious = size.width >= MeterPulseGlanceWidget.EXTRA_WIDE_SPACIOUS_WIDTH
     val isTall = size.height >= MeterPulseGlanceWidget.TALL_MIN_HEIGHT
 
     val overviewIntent = ReminderIntents.createLaunchIntent(
@@ -375,6 +410,8 @@ private fun MeterPulseWidgetContent(
                     snapshot = snapshot,
                     palette = palette,
                     isTall = isTall,
+                    isExtraWide = isExtraWide,
+                    isExtraWideSpacious = isExtraWideSpacious,
                     ringBitmap = ringBitmap,
                     sparklinesByMeterId = sparklinesByMeterId,
                 )
@@ -563,6 +600,8 @@ private fun WideWidgetLayout(
     snapshot: WidgetSnapshot,
     palette: WidgetPalette,
     isTall: Boolean,
+    isExtraWide: Boolean,
+    isExtraWideSpacious: Boolean,
     ringBitmap: Bitmap?,
     sparklinesByMeterId: Map<Long, Bitmap>,
 ) {
@@ -570,6 +609,11 @@ private fun WideWidgetLayout(
     val maxRows = if (isTall) 4 else 3
     val visibleRows = snapshot.meterRows.take(maxRows)
     val extraMeters = (snapshot.activeMeterCount - visibleRows.size).coerceAtLeast(0)
+    val leftColumnWidth = when {
+        isExtraWide -> 148.dp
+        isTall -> 126.dp
+        else -> 116.dp
+    }
 
     Column(modifier = GlanceModifier.fillMaxSize()) {
         // Main 2-column content area
@@ -581,7 +625,7 @@ private fun WideWidgetLayout(
             // Left column: Status pill + segmented Budget Ring + compact cost/prepayment caption
             Column(
                 modifier = GlanceModifier
-                    .width(if (isTall) 126.dp else 116.dp)
+                    .width(leftColumnWidth)
                     .fillMaxHeight(),
                 horizontalAlignment = Alignment.Horizontal.CenterHorizontally,
             ) {
@@ -600,14 +644,38 @@ private fun WideWidgetLayout(
                     horizontalAlignment = Alignment.Horizontal.CenterHorizontally,
                     verticalAlignment = Alignment.Vertical.CenterVertically,
                 ) {
+                    val segments = snapshot.gaugeModel?.segments.orEmpty()
+                    val legendRows = if (isTall && segments.size >= 2) {
+                        WidgetLegendLayout.chunkLegendRows(segments)
+                    } else {
+                        emptyList()
+                    }
+                    val hasTwoLegendRows = legendRows.size >= 2
+
                     if (ringBitmap != null) {
+                        val ringWidth = when {
+                            isExtraWide && isTall && !hasTwoLegendRows -> 134.dp
+                            isExtraWide && isTall && hasTwoLegendRows -> 124.dp
+                            isExtraWide -> 118.dp
+                            !isTall -> 110.dp
+                            hasTwoLegendRows -> 110.dp
+                            else -> 122.dp
+                        }
+                        val ringHeight = when {
+                            isExtraWide && isTall && !hasTwoLegendRows -> 114.dp
+                            isExtraWide && isTall && hasTwoLegendRows -> 105.dp
+                            isExtraWide -> 100.dp
+                            !isTall -> 94.dp
+                            hasTwoLegendRows -> 94.dp
+                            else -> 104.dp
+                        }
                         Image(
                             provider = ImageProvider(ringBitmap),
                             contentDescription = context.getString(R.string.widget_ring_cd),
                             contentScale = ContentScale.Fit,
                             modifier = GlanceModifier
-                                .width(if (isTall) 122.dp else 110.dp)
-                                .height(if (isTall) 104.dp else 94.dp),
+                                .width(ringWidth)
+                                .height(ringHeight),
                         )
                     }
 
@@ -632,38 +700,34 @@ private fun WideWidgetLayout(
                         )
                     }
 
-                    // On 4×3 height, fill space below ring with compact medium share dots
-                    val segments = snapshot.gaugeModel?.segments.orEmpty()
-                    if (isTall && segments.size >= 2) {
-                        Spacer(modifier = GlanceModifier.height(6.dp))
-                        Row(
-                            horizontalAlignment = Alignment.Horizontal.CenterHorizontally,
-                            verticalAlignment = Alignment.Vertical.CenterVertically,
-                        ) {
-                            segments.take(3).forEachIndexed { idx, seg ->
-                                if (idx > 0) Spacer(modifier = GlanceModifier.width(6.dp))
-                                Box(
-                                    modifier = GlanceModifier
-                                        .size(6.dp)
-                                        .background(palette.mediumAccent(seg.medium))
-                                        .cornerRadius(3.dp),
-                                ) {}
-                                Spacer(modifier = GlanceModifier.width(3.dp))
-                                Text(
-                                    text = "${seg.sharePercent}%",
-                                    style = TextStyle(
-                                        color = palette.onSurfaceVariant,
-                                        fontSize = 10.sp,
-                                    ),
-                                    maxLines = 1,
-                                )
+                    // On 4×3 height, fill space below ring with compact medium share dots.
+                    // 1–2 segments stay on one row; 3–4 segments wrap cleanly into 2 centered rows (2 per row).
+                    if (legendRows.isNotEmpty()) {
+                        Spacer(modifier = GlanceModifier.height(if (hasTwoLegendRows) 4.dp else 6.dp))
+                        if (legendRows.size == 1) {
+                            WidgetMediumLegendRow(
+                                rowSegments = legendRows.first(),
+                                palette = palette,
+                            )
+                        } else {
+                            Column(
+                                modifier = GlanceModifier.fillMaxWidth(),
+                                horizontalAlignment = Alignment.Horizontal.CenterHorizontally,
+                            ) {
+                                legendRows.forEachIndexed { rowIdx, rowSegments ->
+                                    if (rowIdx > 0) Spacer(modifier = GlanceModifier.height(2.dp))
+                                    WidgetMediumLegendRow(
+                                        rowSegments = rowSegments,
+                                        palette = palette,
+                                    )
+                                }
                             }
                         }
                     }
                 }
             }
 
-            Spacer(modifier = GlanceModifier.width(10.dp))
+            Spacer(modifier = GlanceModifier.width(if (isExtraWide) 14.dp else 10.dp))
 
             // Right column: Brand + Refresh header + Meter rows with inline sparklines
             Column(
@@ -699,6 +763,8 @@ private fun WideWidgetLayout(
                         palette = palette,
                         sparklineBitmap = sparklinesByMeterId[row.meterId],
                         isTall = isTall,
+                        isExtraWide = isExtraWide,
+                        isExtraWideSpacious = isExtraWideSpacious,
                     )
                 }
 
@@ -747,6 +813,36 @@ private fun WideWidgetLayout(
 }
 
 @Composable
+private fun WidgetMediumLegendRow(
+    rowSegments: List<GaugeArcSegment>,
+    palette: WidgetPalette,
+) {
+    Row(
+        horizontalAlignment = Alignment.Horizontal.CenterHorizontally,
+        verticalAlignment = Alignment.Vertical.CenterVertically,
+    ) {
+        rowSegments.forEachIndexed { idx, seg ->
+            if (idx > 0) Spacer(modifier = GlanceModifier.width(8.dp))
+            Box(
+                modifier = GlanceModifier
+                    .size(6.dp)
+                    .background(palette.mediumAccent(seg.medium))
+                    .cornerRadius(3.dp),
+            ) {}
+            Spacer(modifier = GlanceModifier.width(3.dp))
+            Text(
+                text = "${seg.sharePercent}%",
+                style = TextStyle(
+                    color = palette.onSurfaceVariant,
+                    fontSize = 10.sp,
+                ),
+                maxLines = 1,
+            )
+        }
+    }
+}
+
+@Composable
 private fun StatusPill(
     snapshot: WidgetSnapshot,
     palette: WidgetPalette,
@@ -786,8 +882,12 @@ private fun MeterStatusRowItem(
     palette: WidgetPalette,
     sparklineBitmap: Bitmap?,
     isTall: Boolean,
+    isExtraWide: Boolean,
+    isExtraWideSpacious: Boolean,
 ) {
     val context = LocalContext.current
+    val rightShowsBalanceOrSavings =
+        (row.isBalconySolar && row.solarSavingsEur != null) || row.projectedBalanceEur != null
     val valueText = when {
         row.isBalconySolar && row.solarSavingsEur != null -> {
             val formatted = formatWholeEuro(row.solarSavingsEur, signed = !row.isSavingsEstimated)
@@ -806,13 +906,25 @@ private fun MeterStatusRowItem(
         row.projectedBalanceEur != null && row.trafficLight != null -> palette.statusAccent(row.trafficLight)
         else -> palette.onSurface
     }
+    val middleReadingText = if (isExtraWide && rightShowsBalanceOrSavings && row.latestReadingValue != null) {
+        GermanNumberFormat.formatReading(
+            value = row.latestReadingValue,
+            unit = row.unit,
+            maxFractionDigits = if (row.unit == MeasurementUnit.CUBIC_METER) 1 else 0,
+        )
+    } else {
+        null
+    }
 
     Row(
         modifier = GlanceModifier
             .fillMaxWidth()
             .background(palette.rowSurface)
             .cornerRadius(10.dp)
-            .padding(horizontal = 8.dp, vertical = if (isTall) 7.dp else 5.dp),
+            .padding(
+                horizontal = if (isExtraWide) 10.dp else 8.dp,
+                vertical = if (isTall) 7.dp else 5.dp,
+            ),
         verticalAlignment = Alignment.Vertical.CenterVertically,
     ) {
         Box(
@@ -821,7 +933,7 @@ private fun MeterStatusRowItem(
                 .background(palette.mediumAccent(row.medium))
                 .cornerRadius(4.dp),
         ) {}
-        Spacer(modifier = GlanceModifier.width(6.dp))
+        Spacer(modifier = GlanceModifier.width(if (isExtraWide) 8.dp else 6.dp))
         Text(
             text = row.meterName,
             style = TextStyle(
@@ -832,26 +944,51 @@ private fun MeterStatusRowItem(
             maxLines = 1,
             modifier = GlanceModifier.defaultWeight(),
         )
+        if (middleReadingText != null) {
+            Spacer(modifier = GlanceModifier.width(if (isExtraWideSpacious) 10.dp else 6.dp))
+            Text(
+                text = middleReadingText,
+                style = TextStyle(
+                    color = palette.onSurfaceVariant,
+                    fontSize = 11.sp,
+                    textAlign = TextAlign.End,
+                ),
+                maxLines = 1,
+                modifier = if (isExtraWideSpacious) GlanceModifier.width(78.dp) else GlanceModifier,
+            )
+        }
         if (sparklineBitmap != null) {
-            Spacer(modifier = GlanceModifier.width(4.dp))
+            Spacer(modifier = GlanceModifier.width(if (isExtraWide) 10.dp else 4.dp))
+            val sparkWidth = when {
+                isExtraWideSpacious -> 104.dp
+                isExtraWide -> 92.dp
+                else -> 44.dp
+            }
+            val sparkHeight = when {
+                isExtraWideSpacious -> 20.dp
+                isExtraWide -> 18.dp
+                else -> 15.dp
+            }
             Image(
                 provider = ImageProvider(sparklineBitmap),
                 contentDescription = context.getString(R.string.widget_sparkline_cd, row.meterName),
                 contentScale = ContentScale.Fit,
                 modifier = GlanceModifier
-                    .width(44.dp)
-                    .height(15.dp),
+                    .width(sparkWidth)
+                    .height(sparkHeight),
             )
         }
-        Spacer(modifier = GlanceModifier.width(5.dp))
+        Spacer(modifier = GlanceModifier.width(if (isExtraWide) 10.dp else 5.dp))
         Text(
             text = valueText,
             style = TextStyle(
                 color = valueColor,
                 fontSize = 11.sp,
                 fontWeight = FontWeight.Bold,
+                textAlign = TextAlign.End,
             ),
             maxLines = 1,
+            modifier = if (isExtraWideSpacious) GlanceModifier.width(52.dp) else GlanceModifier,
         )
     }
 }

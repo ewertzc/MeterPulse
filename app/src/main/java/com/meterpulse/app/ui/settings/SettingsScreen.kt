@@ -25,6 +25,7 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.Assignment
 import androidx.compose.material.icons.rounded.Archive
 import androidx.compose.material.icons.rounded.Backup
 import androidx.compose.material.icons.rounded.CalendarToday
@@ -33,6 +34,7 @@ import androidx.compose.material.icons.rounded.ChevronRight
 import androidx.compose.material.icons.rounded.Download
 import androidx.compose.material.icons.rounded.FolderOpen
 import androidx.compose.material.icons.rounded.Home
+import androidx.compose.material.icons.rounded.Info
 import androidx.compose.material.icons.rounded.LinkOff
 import androidx.compose.material.icons.rounded.Lock
 import androidx.compose.material.icons.rounded.NotificationsActive
@@ -87,6 +89,9 @@ import com.meterpulse.app.domain.backup.AutoBackupConfig
 import com.meterpulse.app.domain.backup.AutoBackupMode
 import com.meterpulse.app.domain.backup.AutoBackupPolicy
 import com.meterpulse.app.domain.backup.AutoBackupStatus
+import com.meterpulse.app.domain.backup.BackupHealthAssessment
+import com.meterpulse.app.domain.backup.BackupHealthStatus
+import com.meterpulse.app.domain.backup.BackupQuickAction
 import com.meterpulse.app.domain.csv.CsvDelimiter
 import com.meterpulse.app.domain.homeassistant.HaSyncErrorCode
 import com.meterpulse.app.domain.homeassistant.HomeAssistantSyncStatus
@@ -97,6 +102,7 @@ import com.meterpulse.app.domain.reminder.ReminderDaySpec
 import com.meterpulse.app.ui.common.labelRes
 import com.meterpulse.app.ui.common.toLocalizedMessage
 import com.meterpulse.app.ui.components.MeterPulseCard
+import com.meterpulse.app.ui.theme.MeterPulseThemeTokens
 import com.meterpulse.app.ui.theme.withTabularNumerals
 import java.time.Instant
 import java.time.ZoneId
@@ -119,6 +125,7 @@ fun SettingsScreen(
     onDynamicColorToggled: (Boolean) -> Unit,
     onOpenCsvImport: () -> Unit,
     onOpenAnnualReport: () -> Unit = {},
+    onOpenHandoverProtocol: () -> Unit = {},
     onPrintAllQrLabels: () -> Unit = {},
     onOpenHomeAssistant: () -> Unit,
     onShowSnackbar: (String) -> Unit,
@@ -484,12 +491,35 @@ fun SettingsScreen(
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
 
+            if (uiState.backupHealth.shouldShowBanner) {
+                BackupHealthBanner(
+                    assessment = uiState.backupHealth,
+                    isBusy = uiState.isBusy,
+                    onRunQuickAction = {
+                        when (uiState.backupHealth.recommendedAction) {
+                            BackupQuickAction.MANUAL_JSON_EXPORT -> viewModel.requestBackupExport()
+                            BackupQuickAction.RUN_AUTO_BACKUP_NOW -> viewModel.triggerAutoBackupNow()
+                            BackupQuickAction.RECONNECT_AUTO_BACKUP_FOLDER -> autoBackupFolderLauncher.launch(null)
+                            BackupQuickAction.NONE -> Unit
+                        }
+                    },
+                )
+            }
+
             PortabilityActionRow(
                 icon = Icons.Rounded.PictureAsPdf,
                 title = stringResource(R.string.portability_pdf_report_title),
                 subtitle = stringResource(R.string.portability_pdf_report_subtitle),
                 enabled = !uiState.isBusy,
                 onClick = onOpenAnnualReport,
+            )
+            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+            PortabilityActionRow(
+                icon = Icons.AutoMirrored.Rounded.Assignment,
+                title = stringResource(R.string.portability_handover_pdf_title),
+                subtitle = stringResource(R.string.portability_handover_pdf_subtitle),
+                enabled = !uiState.isBusy,
+                onClick = onOpenHandoverProtocol,
             )
             HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
             PortabilityActionRow(
@@ -537,6 +567,7 @@ fun SettingsScreen(
             AutoBackupSettingsSection(
                 config = uiState.autoBackupConfig,
                 isBusy = uiState.isBusy,
+                showInlineErrorBanner = uiState.backupHealth.status != BackupHealthStatus.AUTO_BACKUP_ERROR,
                 onSelectFolder = { autoBackupFolderLauncher.launch(null) },
                 onBackupNow = viewModel::triggerAutoBackupNow,
                 onDisconnectFolder = viewModel::disconnectAutoBackupFolder,
@@ -979,11 +1010,141 @@ private fun RemindersSettingsCard(
     }
 }
 
+@Composable
+private fun BackupHealthBanner(
+    assessment: BackupHealthAssessment,
+    isBusy: Boolean,
+    onRunQuickAction: () -> Unit,
+) {
+    val semantic = MeterPulseThemeTokens.semanticColors
+    val containerColor = when (assessment.status) {
+        BackupHealthStatus.AUTO_BACKUP_ERROR -> MaterialTheme.colorScheme.errorContainer
+        BackupHealthStatus.OVERDUE -> semantic.balanceOnTrackContainer
+        else -> MaterialTheme.colorScheme.surfaceContainer
+    }
+    val iconTint = when (assessment.status) {
+        BackupHealthStatus.AUTO_BACKUP_ERROR -> MaterialTheme.colorScheme.onErrorContainer
+        BackupHealthStatus.OVERDUE -> semantic.balanceOnTrack
+        else -> MaterialTheme.colorScheme.onSurfaceVariant
+    }
+    val titleColor = when (assessment.status) {
+        BackupHealthStatus.AUTO_BACKUP_ERROR -> MaterialTheme.colorScheme.onErrorContainer
+        else -> MaterialTheme.colorScheme.onSurface
+    }
+    val bodyColor = when (assessment.status) {
+        BackupHealthStatus.AUTO_BACKUP_ERROR -> MaterialTheme.colorScheme.onErrorContainer
+        else -> MaterialTheme.colorScheme.onSurfaceVariant
+    }
+    val icon = when (assessment.status) {
+        BackupHealthStatus.AUTO_BACKUP_ERROR,
+        BackupHealthStatus.OVERDUE,
+        -> Icons.Rounded.Warning
+        else -> Icons.Rounded.Info
+    }
+
+    val titleText = when (assessment.status) {
+        BackupHealthStatus.NEVER_BACKED_UP -> stringResource(R.string.backup_banner_never_title)
+        BackupHealthStatus.OVERDUE -> stringResource(
+            R.string.backup_banner_overdue_title,
+            assessment.daysSinceLastBackup ?: AutoBackupPolicy.DEFAULT_REMINDER_MAX_AGE_DAYS,
+        )
+        BackupHealthStatus.AUTO_BACKUP_ERROR -> stringResource(R.string.backup_banner_error_title)
+        else -> ""
+    }
+    val bodyText = when (assessment.status) {
+        BackupHealthStatus.NEVER_BACKED_UP -> stringResource(R.string.backup_banner_never_body)
+        BackupHealthStatus.OVERDUE -> stringResource(R.string.backup_banner_overdue_body)
+        BackupHealthStatus.AUTO_BACKUP_ERROR -> if (assessment.autoBackupErrorStatus == AutoBackupStatus.PERMISSION_REVOKED) {
+            stringResource(R.string.autobackup_status_permission_revoked)
+        } else {
+            stringResource(
+                R.string.autobackup_status_write_error,
+                assessment.errorDetail ?: "I/O",
+            )
+        }
+        else -> ""
+    }
+    val actionLabel = when (assessment.recommendedAction) {
+        BackupQuickAction.RECONNECT_AUTO_BACKUP_FOLDER -> stringResource(R.string.backup_banner_action_check_folder)
+        else -> stringResource(R.string.backup_banner_action_backup_now)
+    }
+
+    Surface(
+        modifier = Modifier.fillMaxWidth(),
+        shape = RoundedCornerShape(14.dp),
+        color = containerColor,
+        border = if (assessment.status == BackupHealthStatus.NEVER_BACKED_UP) {
+            BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
+        } else {
+            null
+        },
+    ) {
+        Column(
+            modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            Row(
+                verticalAlignment = Alignment.Top,
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                Icon(
+                    imageVector = icon,
+                    contentDescription = titleText,
+                    tint = iconTint,
+                    modifier = Modifier
+                        .padding(top = 1.dp)
+                        .size(18.dp),
+                )
+                Column(
+                    modifier = Modifier.weight(1f),
+                    verticalArrangement = Arrangement.spacedBy(2.dp),
+                ) {
+                    Text(
+                        text = titleText,
+                        style = MaterialTheme.typography.labelLarge.withTabularNumerals(),
+                        color = titleColor,
+                    )
+                    Text(
+                        text = bodyText,
+                        style = MaterialTheme.typography.bodySmall.withTabularNumerals(),
+                        color = bodyColor,
+                    )
+                }
+            }
+
+            if (assessment.recommendedAction != BackupQuickAction.NONE) {
+                FilledTonalButton(
+                    onClick = onRunQuickAction,
+                    enabled = !isBusy,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .defaultMinSize(minHeight = 48.dp),
+                ) {
+                    Icon(
+                        imageVector = if (assessment.recommendedAction == BackupQuickAction.RECONNECT_AUTO_BACKUP_FOLDER) {
+                            Icons.Rounded.FolderOpen
+                        } else {
+                            Icons.Rounded.Backup
+                        },
+                        contentDescription = null,
+                        modifier = Modifier.size(18.dp),
+                    )
+                    Text(
+                        text = actionLabel,
+                        modifier = Modifier.padding(start = 8.dp),
+                    )
+                }
+            }
+        }
+    }
+}
+
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun AutoBackupSettingsSection(
     config: AutoBackupConfig,
     isBusy: Boolean,
+    showInlineErrorBanner: Boolean = true,
     onSelectFolder: () -> Unit,
     onBackupNow: () -> Unit,
     onDisconnectFolder: () -> Unit,
@@ -1029,8 +1190,10 @@ private fun AutoBackupSettingsSection(
             }
         }
 
-        if (config.lastAutoBackupStatus == AutoBackupStatus.PERMISSION_REVOKED ||
-            config.lastAutoBackupStatus == AutoBackupStatus.WRITE_ERROR
+        if (showInlineErrorBanner && (
+                config.lastAutoBackupStatus == AutoBackupStatus.PERMISSION_REVOKED ||
+                    config.lastAutoBackupStatus == AutoBackupStatus.WRITE_ERROR
+                )
         ) {
             Surface(
                 modifier = Modifier.fillMaxWidth(),

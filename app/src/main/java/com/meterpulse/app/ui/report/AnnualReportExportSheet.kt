@@ -13,6 +13,7 @@ import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
@@ -33,12 +34,15 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.SheetValue
 import androidx.compose.material3.Surface
+import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.rememberBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.meterpulse.app.R
@@ -51,6 +55,9 @@ import com.meterpulse.app.ui.theme.withTabularNumerals
 fun AnnualReportExportSheet(
     state: AnnualReportSheetState,
     onSelectPeriod: (ReportPeriodSpec) -> Unit,
+    onToggleComparisonYear: (Int) -> Unit,
+    onToggleAllComparisonYears: () -> Unit,
+    onToggleComparePreviousCycle: (Boolean) -> Unit,
     onSelectScope: (ReportScope) -> Unit,
     onSaveViaSaf: () -> Unit,
     onSharePdf: () -> Unit,
@@ -202,6 +209,121 @@ fun AnnualReportExportSheet(
                                     null
                                 },
                             )
+                        }
+                    }
+                }
+
+                // 1b. Optional multi-year / previous-cycle comparison selection
+                when (state.selectedPeriod) {
+                    is ReportPeriodSpec.CalendarYear -> {
+                        if (state.availableComparisonYears.isNotEmpty()) {
+                            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                ) {
+                                    Text(
+                                        text = stringResource(R.string.pdf_sheet_compare_years_label),
+                                        style = MaterialTheme.typography.labelLarge,
+                                        color = MaterialTheme.colorScheme.onSurface,
+                                    )
+                                    if (state.availableComparisonYears.size >= 2) {
+                                        TextButton(
+                                            onClick = onToggleAllComparisonYears,
+                                            enabled = !state.isExporting,
+                                            modifier = Modifier.defaultMinSize(minWidth = 48.dp, minHeight = 48.dp),
+                                        ) {
+                                            Text(
+                                                text = stringResource(
+                                                    if (state.allComparisonYearsSelected) {
+                                                        R.string.pdf_sheet_compare_none
+                                                    } else {
+                                                        R.string.pdf_sheet_compare_all
+                                                    },
+                                                ),
+                                            )
+                                        }
+                                    }
+                                }
+                                FlowRow(
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                                ) {
+                                    state.availableComparisonYears.forEach { year ->
+                                        val selected = year in state.selectedComparisonYears
+                                        FilterChip(
+                                            selected = selected,
+                                            onClick = { onToggleComparisonYear(year) },
+                                            enabled = !state.isExporting,
+                                            modifier = Modifier.defaultMinSize(minHeight = 48.dp),
+                                            label = {
+                                                Text(
+                                                    text = year.toString(),
+                                                    style = MaterialTheme.typography.labelLarge.withTabularNumerals(),
+                                                )
+                                            },
+                                            leadingIcon = if (selected) {
+                                                {
+                                                    Icon(
+                                                        imageVector = Icons.Rounded.Check,
+                                                        contentDescription = null,
+                                                        modifier = Modifier.size(16.dp),
+                                                    )
+                                                }
+                                            } else {
+                                                null
+                                            },
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
+
+                    ReportPeriodSpec.CurrentBillingCycle -> {
+                        Surface(
+                            modifier = Modifier.fillMaxWidth(),
+                            shape = RoundedCornerShape(14.dp),
+                            color = MaterialTheme.colorScheme.surfaceContainer,
+                        ) {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .defaultMinSize(minHeight = 52.dp)
+                                    .toggleable(
+                                        value = state.comparePreviousCycle,
+                                        enabled = !state.isExporting,
+                                        role = Role.Switch,
+                                        onValueChange = onToggleComparePreviousCycle,
+                                    )
+                                    .padding(horizontal = 14.dp, vertical = 10.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(12.dp),
+                            ) {
+                                Column(
+                                    modifier = Modifier.weight(1f),
+                                    verticalArrangement = Arrangement.spacedBy(2.dp),
+                                ) {
+                                    Text(
+                                        text = stringResource(R.string.pdf_sheet_compare_previous_cycle),
+                                        style = MaterialTheme.typography.labelLarge,
+                                        color = MaterialTheme.colorScheme.onSurface,
+                                    )
+                                    if (!state.hasPreviousCycleData) {
+                                        Text(
+                                            text = stringResource(R.string.pdf_sheet_compare_previous_cycle_no_data),
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        )
+                                    }
+                                }
+                                Switch(
+                                    checked = state.comparePreviousCycle,
+                                    onCheckedChange = null,
+                                    enabled = !state.isExporting,
+                                )
+                            }
                         }
                     }
                 }

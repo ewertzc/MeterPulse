@@ -6,6 +6,10 @@ import com.meterpulse.app.data.ocr.ReadingPhotoStorage
 import com.meterpulse.app.data.preferences.DataStoreSimulatorPreferencesRepository
 import com.meterpulse.app.data.preferences.DataStoreThemePreferencesRepository
 import com.meterpulse.app.data.reminder.DataStoreReminderRepository
+import com.meterpulse.app.data.report.AnnualReportExportRepository
+import com.meterpulse.app.data.report.AnnualReportPdfExporter
+import com.meterpulse.app.data.report.HandoverProtocolExportRepository
+import com.meterpulse.app.data.report.HandoverProtocolPdfExporter
 import com.meterpulse.app.data.repository.RoomContractRepository
 import com.meterpulse.app.data.repository.RoomMeterRepository
 import com.meterpulse.app.data.repository.RoomReadingRepository
@@ -86,6 +90,18 @@ abstract class DataModule {
     abstract fun bindWidgetRefresher(
         impl: GlanceWidgetRefresher,
     ): WidgetRefresher
+
+    @Binds
+    @Singleton
+    abstract fun bindAnnualReportPdfExporter(
+        impl: AnnualReportExportRepository,
+    ): AnnualReportPdfExporter
+
+    @Binds
+    @Singleton
+    abstract fun bindHandoverProtocolPdfExporter(
+        impl: HandoverProtocolExportRepository,
+    ): HandoverProtocolPdfExporter
 
     companion object {
         @Provides

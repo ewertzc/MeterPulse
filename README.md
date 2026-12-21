@@ -5,7 +5,7 @@
 [![Kotlin](https://img.shields.io/badge/Kotlin-2.3-7F52FF?logo=kotlin&logoColor=white)](gradle/libs.versions.toml)
 [![Android CI](https://github.com/ewertzc/MeterPulse/actions/workflows/ci.yml/badge.svg)](https://github.com/ewertzc/MeterPulse/actions/workflows/ci.yml)
 
-**MeterPulse** is a native, 100% offline-first Android app for tracking utility meter readings, analyzing seasonal consumption and costs, scanning meter displays & utility tariff letters on-device, printing A4 QR meter stickers, exporting printable A4 PDF reports, and monitoring annual prepayment balances right from your homescreen.
+**MeterPulse** is a native, 100% offline-first Android app for tracking utility meter readings, analyzing seasonal consumption and costs, checking annual utility bills offline, scanning meter displays & utility documents on-device, printing A4 QR meter stickers, exporting printable A4 PDF reports & handover protocols, and monitoring annual prepayment balances right from your homescreen.
 
 <table>
   <tr>
@@ -58,21 +58,23 @@
   - Multi-period tariff history (base fee, work price / HT & NT / feed-in tariff, annual bonus, water & wastewater rates).
   - **On-Device Contract & Tariff Letter Scan:** Extract rates, base fees (annual or monthly), prepayments, gas `z`/`Hs` factors, and dates locally from unlocked PDFs or photographed letters to prefill contract and tariff forms without storing documents.
   - **Interactive Prepayment Budget Ring** comparing projected net cost against scheduled prepayments with per-utility drill-down, Credit / On-Track / Deficit indicators, and **concrete monthly prepayment recommendations** (suggested new installment + Euro delta).
+  - **Offline Utility Bill Checker (*"Is my annual bill right?"*):** Verify active and past utility contracts (final bills included) by comparing your measured consumption (incl. HT/NT split & gas thermal `kWh`), expected gross costs, prepayments, and balance against your invoice — with optional on-device PDF/photo invoice prefill, traffic-light verdict, rule-based cause hints, and 1-tap privacy-safe report copy.
   - **Offline Tariff Switch Simulator (*"What if?"*):** Compare any candidate tariff against your active contract using your real 12-month usage history (Year 1 incl. switching bonus vs. Year 2+ ongoing costs) plus a **1-tap privacy-safe Usage Summary copy** (optional 5-digit postal code, strictly without names, addresses, or meter/contract numbers).
-  - **Provider Report Checklist:** Bundle all active meters, meter/contract numbers (1-tap copy), and latest readings for end-of-cycle provider reporting with 1-tap *Reported* tracking.
+  - **Provider Report Checklist:** Bundle all active meters, meter/contract numbers (1-tap copy), and latest readings for end-of-cycle provider reporting with 1-tap *Reported* tracking and direct access to handover PDFs.
 - **Interactive Analytics, Sparklines & Plausibility Checks:**
   - Switch between **Consumption** and **Cost (€)** (or **Generation** and **Savings (€)** for Balcony Solar) across **Month**, **Quarter**, and **Year** granularities with year-over-year (`vs. LY`) comparisons and event markers.
   - Overview dashboard cards feature daily-average sparklines, a quick-entry bottom sheet with flashlight toggle, editable meter installation dates, and **EV-aware consumption outlier / typo detection** before saving and on dashboard cards.
-- **On-Device A4 PDF Annual Reports:**
-  - Generate and share printable, 100% local A4 PDF reports (calendar year or active billing cycle, all meters or single meter) using Android's native `PdfDocument` — zero cloud services, zero credentials included.
+- **On-Device A4 PDF Annual Reports & 1-Tap Handover Protocols:**
+  - **Annual Reports with Multi-Year Comparison:** Generate and share printable, 100% local A4 PDF reports (calendar year with `2–10+` year comparisons or active vs. previous billing cycle, fair day-normalized YoY deltas, all meters or single meter) using Android's native `PdfDocument` — zero cloud services, zero credentials included.
+  - **1-Tap Meter Handover Protocol (PDF):** Export printable A4 move-in, move-out, or meter replacement protocols with register-separated readings, optional EXIF-safe proof-photo thumbnails, writing lines for blank fields, and an atomic signature block.
 - **Material 3 Homescreen Widget (Jetpack Glance):**
-  - Adaptive `2×2`/`2×3` (compact) and `4×2`/`4×3` (wide) widgets featuring the **Prepayment Budget Ring**, per-meter **mini sparklines**, manual refresh, and a **1-tap OCR scanner shortcut** in Modern Daylight and AMOLED Dark.
+  - Adaptive `2×2`/`2×3` (compact) and `4×2`/`4×3` (wide) widgets featuring the **Prepayment Budget Ring** with a 2-row wrapped legend for 3–4 utilities, per-meter **mini sparklines**, manual refresh, and a **1-tap OCR scanner shortcut** in Modern Daylight and AMOLED Dark.
 - **Local Reminders (100% On-Device):**
   - Configurable monthly reading reminders (day `1–28` or *Last day of month*) with **Smart Skip** when all meters are already logged plus a `+24 h` snooze action.
   - Optional contract/billing-cycle deadline alerts (`14`/`30`/`60`/`90` days ahead, strictly filtered to active meters & deduplicated per billing cycle) and 30-day backup reminders.
-- **Data Portability & Rotating Auto-SAF-Backup (JSON & CSV):**
+- **Data Portability, Rotating Auto-SAF-Backup & Calm Backup Health Banner (JSON & CSV):**
   - Full versioned **JSON backup & atomic restore** covering all 8 database tables with pre-restore structural & referential integrity validation.
-  - **Automatic local SAF folder backup** (*Off*, *After new reading*, or *Weekly*) with configurable file rotation (`3`/`5`/`10` copies) — strictly excluding Home Assistant tokens.
+  - **Automatic local SAF folder backup** (*Off*, *After new reading*, or *Weekly*) with configurable file rotation (`3`/`5`/`10` copies) — strictly excluding Home Assistant tokens — plus a calm in-app backup status banner in Settings when no backup exists, the last backup is `> 30` days old, or auto-backup needs attention.
   - **Formula-safe CSV export & guided CSV import** (automatic protection against spreadsheet formula injection).
 - **Optional Home Assistant Pull Sync:**
   - Map local Home Assistant sensor entities (LAN / `.local` / `.fritz.box`) to MeterPulse registers for manual or periodic background pulls via WorkManager.
@@ -93,10 +95,10 @@ sha256sum -c SHA256SUMS
 Or on Windows PowerShell:
 
 ```powershell
-Get-FileHash .\MeterPulse-v1.2.0.apk -Algorithm SHA256
+Get-FileHash .\MeterPulse-v1.3.0.apk -Algorithm SHA256
 ```
 
-Enable installation from unknown sources on your Android device (Android 10 / API 29 or newer) and install the APK. Upgrading in place over an existing `v1.1.0` or `v1.0.0` installation preserves all local meters, readings, contracts, and settings (the Room database schema remains unchanged at `v1`).
+Enable installation from unknown sources on your Android device (Android 10 / API 29 or newer) and install the APK. Upgrading in place over an existing `v1.2.0`, `v1.1.0`, or `v1.0.0` installation preserves all local meters, readings, contracts, and settings (the Room database schema remains unchanged at `v1`).
 
 ---
 
@@ -104,11 +106,11 @@ Enable installation from unknown sources on your Android device (Android 10 / AP
 
 MeterPulse follows a clean three-layer architecture with strict separation between pure domain math and Android framework code:
 
-- **`domain/` (Pure Kotlin, zero `android.*` or third-party imports):** Deterministic `BigDecimal` interpolation, rollover & replacement timelines, gas thermal conversion, tariff cost & balcony solar savings calculation, prepayment projection & budget ring geometry, prepayment recommendations, EV-aware outlier detection, tariff switch simulation & usage summary formatting, guided meter round queue, QR payload validation, reminder scheduling, PDF report & widget graphic builders, CSV/JSON serialization & validation, Home Assistant payload parsing, contract letter parsing, and the 7-segment LCD decoder.
-- **`data/`:** Room (`SQLite` + KSP, exported schema `v1`), Jetpack DataStore, Google Tink AEAD token storage, Storage Access Framework (SAF) bounded I/O & rotating auto-backup, native `PdfDocument` rendering (annual reports & A4 QR stickers) and `PdfRenderer` document scanning, offline ZXing Core QR encoding/decoding, Jetpack Glance widget provider & Canvas chart renderer, local WorkManager reminders, and opt-in Home Assistant WorkManager sync.
+- **`domain/` (Pure Kotlin, zero `android.*` or third-party imports):** Deterministic `BigDecimal` interpolation, rollover & replacement timelines, gas thermal conversion, tariff cost & balcony solar savings calculation, prepayment projection & budget ring geometry, prepayment recommendations, offline utility bill verification & summary formatting, EV-aware outlier detection, tariff switch simulation & usage summary formatting, guided meter round queue, QR payload validation, reminder scheduling, backup health evaluation, multi-year PDF report, handover protocol & widget layout builders, CSV/JSON serialization & validation, Home Assistant payload parsing, contract letter & utility bill parsing, and the 7-segment LCD decoder.
+- **`data/`:** Room (`SQLite` + KSP, exported schema `v1`), Jetpack DataStore, Google Tink AEAD token storage, Storage Access Framework (SAF) bounded I/O & rotating auto-backup, native `PdfDocument` rendering (multi-year annual reports, handover protocols with EXIF-safe thumbnails & A4 QR stickers) and `PdfRenderer` document scanning, offline ZXing Core QR encoding/decoding, Jetpack Glance widget provider & Canvas chart renderer, local WorkManager reminders, and opt-in Home Assistant WorkManager sync.
 - **`ui/`:** Jetpack Compose + Material 3 Expressive with **Modern Daylight**, **AMOLED Dark (`#000000`)**, and optional Material You Dynamic Color; `@HiltViewModel` + `StateFlow` (`collectAsStateWithLifecycle()`).
 - **Charts, Widget, Camera & QR:** [Vico Charts](https://github.com/patrykandpatrick/vico), Jetpack Glance, CameraX, bundled on-device ML Kit Text Recognition, and [ZXing Core](https://github.com/zxing/zxing) (Apache-2.0, offline QR).
-- **Verification:** **265 unit tests** across 41 test suites covering domain math, balcony solar savings & double-counting guards, budget ring geometry, prepayment recommendations, contract document parsing, reminders, auto-backup rotation, EV-aware outlier detection, tariff simulation, meter round queues, QR payload & round-trip decoding, PDF reports, widget graphic budgets, OCR parsing, 7-segment decoding, backup/CSV portability, Home Assistant security boundaries, and architecture/schema guards.
+- **Verification:** **319 unit tests** across 49 test suites covering domain math, balcony solar savings & double-counting guards, budget ring geometry, prepayment recommendations, utility bill verification & invoice parsing, contract document parsing, reminders, auto-backup rotation & backup health evaluation, EV-aware outlier detection, tariff simulation, meter round queues, QR payload & round-trip decoding, multi-year PDF reports, handover protocols, widget graphic budgets & legend layout, OCR parsing, 7-segment decoding, backup/CSV portability, Home Assistant security boundaries, and architecture/schema guards.
 
 ---
 
@@ -125,7 +127,7 @@ MeterPulse follows a clean three-layer architecture with strict separation betwe
 git clone https://github.com/ewertzc/MeterPulse.git
 cd MeterPulse
 
-# Run all 265 unit tests
+# Run all 319 unit tests
 ./gradlew testDebugUnitTest
 
 # Run Android Lint

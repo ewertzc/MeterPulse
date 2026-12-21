@@ -18,6 +18,8 @@ import com.meterpulse.app.data.reminder.ReminderNotificationManager
 import com.meterpulse.app.data.reminder.ReminderWorkScheduler
 import com.meterpulse.app.domain.backup.AutoBackupConfig
 import com.meterpulse.app.domain.backup.AutoBackupMode
+import com.meterpulse.app.domain.backup.BackupHealthAssessment
+import com.meterpulse.app.domain.backup.BackupHealthEvaluator
 import com.meterpulse.app.domain.backup.BackupSummary
 import com.meterpulse.app.domain.backup.MeterPulseBackupV1
 import com.meterpulse.app.domain.csv.CsvDelimiter
@@ -30,6 +32,7 @@ import com.meterpulse.app.domain.reminder.ReminderConfig
 import com.meterpulse.app.domain.reminder.ReminderDaySpec
 import com.meterpulse.app.domain.repository.AutoBackupRepository
 import com.meterpulse.app.domain.repository.MeterRepository
+import com.meterpulse.app.domain.repository.ReadingRepository
 import com.meterpulse.app.domain.repository.ReminderRepository
 import com.meterpulse.app.domain.time.TimeProvider
 import dagger.hilt.android.lifecycle.HiltViewModel
@@ -73,6 +76,7 @@ data class SettingsUiState(
     val haHasToken: Boolean = false,
     val reminderConfig: ReminderConfig = ReminderConfig(),
     val autoBackupConfig: AutoBackupConfig = AutoBackupConfig(),
+    val backupHealth: BackupHealthAssessment = BackupHealthAssessment(),
 )
 
 sealed interface SettingsEvent {
@@ -110,11 +114,13 @@ private data class SettingsAuxState(
     val haHasToken: Boolean,
     val reminderConfig: ReminderConfig,
     val autoBackupConfig: AutoBackupConfig,
+    val readingCount: Int,
 )
 
 @HiltViewModel
 class SettingsViewModel @Inject constructor(
     meterRepository: MeterRepository,
+    readingRepository: ReadingRepository,
     private val csvRepository: CsvPortabilityRepository,
     private val backupRepository: LocalBackupRepository,
     private val haSyncRepository: HomeAssistantSyncRepository,
@@ -145,9 +151,23 @@ class SettingsViewModel @Inject constructor(
             haSyncRepository.observeHasToken(),
             reminderRepository.observeConfig(),
             autoBackupRepository.observeConfig(),
-            ::SettingsAuxState,
-        ),
+            readingRepository.observeAllReadings(),
+        ) { haConfig, haHasToken, reminderConfig, autoBackupConfig, readings ->
+            SettingsAuxState(
+                haConfig = haConfig,
+                haHasToken = haHasToken,
+                reminderConfig = reminderConfig,
+                autoBackupConfig = autoBackupConfig,
+                readingCount = readings.size,
+            )
+        },
     ) { meters, busy, exportDialog, pendingRestore, aux ->
+        val backupHealth = BackupHealthEvaluator.evaluate(
+            meterCount = meters.size,
+            readingCount = aux.readingCount,
+            config = aux.autoBackupConfig,
+            nowEpochMillis = timeProvider.nowEpochMillis(),
+        )
         SettingsUiState(
             supplyPointOptions = buildSupplyPointOptions(meters),
             isBusy = busy,
@@ -157,6 +177,7 @@ class SettingsViewModel @Inject constructor(
             haHasToken = aux.haHasToken,
             reminderConfig = aux.reminderConfig,
             autoBackupConfig = aux.autoBackupConfig,
+            backupHealth = backupHealth,
         )
     }.stateIn(
         scope = viewModelScope,

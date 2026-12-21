@@ -50,6 +50,9 @@ sealed interface MeterPulseDestination {
     data class TariffSimulator(val contractId: Long) : MeterPulseDestination
 
     @Serializable
+    data class BillChecker(val contractId: Long) : MeterPulseDestination
+
+    @Serializable
     data object MeterRound : MeterPulseDestination
 
     @Serializable

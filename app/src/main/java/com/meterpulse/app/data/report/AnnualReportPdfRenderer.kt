@@ -11,9 +11,17 @@ import com.meterpulse.app.R
 import com.meterpulse.app.domain.model.MeasurementUnit
 import com.meterpulse.app.domain.model.UtilityMedium
 import com.meterpulse.app.domain.report.AnnualReportData
+import com.meterpulse.app.domain.report.AnnualReportHouseholdComparison
+import com.meterpulse.app.domain.report.AnnualReportMeterComparison
 import com.meterpulse.app.domain.report.AnnualReportMeterSection
 import com.meterpulse.app.domain.report.AnnualReportReadingRow
+import com.meterpulse.app.domain.report.EffectivePriceUnit
+import com.meterpulse.app.domain.report.EffectiveUnitPrice
+import com.meterpulse.app.domain.report.PeriodComparisonDelta
+import com.meterpulse.app.domain.report.ReportComparisonSpec
+import com.meterpulse.app.domain.report.ReportPeriodKey
 import com.meterpulse.app.domain.report.ReportPeriodSpec
+import com.meterpulse.app.domain.report.ReportScope
 import com.meterpulse.app.ui.common.labelRes
 import dagger.hilt.android.qualifiers.ApplicationContext
 import java.io.OutputStream
@@ -29,7 +37,8 @@ import javax.inject.Singleton
 
 /**
  * 100% offline native Android [PdfDocument] renderer producing clean, print-ready A4 annual
- * reports (`595 x 842 pt`).
+ * reports (`595 x 842 pt`), supporting both slim single-year reports and scalable multi-year
+ * comparison tables (`2..10+` years / previous billing cycle).
  *
  * Guardrails:
  * - Two-pass layout (`dryRun = true` counts exact pages, `dryRun = false` draws exact `Page X / Y`).
@@ -43,6 +52,13 @@ import javax.inject.Singleton
 class AnnualReportPdfRenderer @Inject constructor(
     @param:ApplicationContext private val context: Context,
 ) {
+
+    private data class FormattedDeltaCell(
+        val text: String,
+        val color: Int,
+        val usesDayNormalizedMark: Boolean = false,
+        val usesPartialExcludedMark: Boolean = false,
+    )
 
     fun renderToStream(report: AnnualReportData, outputStream: OutputStream) {
         val locale = resolveActiveLocale()
@@ -97,8 +113,11 @@ class AnnualReportPdfRenderer @Inject constructor(
         // 1. Report Header Banner
         drawDocumentHeader(writer, report, formatter, paints)
 
-        // 2. Overall Summary (when any cost or multiple meters are present)
-        if (report.totalNetCostEur != null || report.meterSections.size > 1) {
+        // 2. Overall Summary (when any cost, multiple meters, or multi-year household data are present)
+        val showOverallSummary = report.totalNetCostEur != null ||
+            report.meterSections.size > 1 ||
+            report.householdComparison?.hasAnyCostOrPrepayment == true
+        if (showOverallSummary) {
             drawOverallSummary(writer, report, formatter, paints)
         }
 
@@ -118,6 +137,7 @@ class AnnualReportPdfRenderer @Inject constructor(
                 drawMeterSection(
                     writer = writer,
                     section = section,
+                    isBillingCycleMode = report.periodSpec == ReportPeriodSpec.CurrentBillingCycle,
                     formatter = formatter,
                     paints = paints,
                 )
@@ -142,7 +162,7 @@ class AnnualReportPdfRenderer @Inject constructor(
         writer.cursorY += 18f
 
         val title = context.getString(R.string.pdf_report_title)
-        val periodTitle = when (val spec = report.periodSpec) {
+        val basePeriodTitle = when (val spec = report.periodSpec) {
             is ReportPeriodSpec.CalendarYear ->
                 context.getString(
                     R.string.pdf_period_calendar_year,
@@ -150,6 +170,7 @@ class AnnualReportPdfRenderer @Inject constructor(
                     formatter.formatDate(report.overallRange.startInclusive),
                     formatter.formatDate(report.overallRange.endInclusive),
                 )
+
             ReportPeriodSpec.CurrentBillingCycle ->
                 if (report.hasDistinctMeterPeriods) {
                     context.getString(R.string.pdf_period_billing_cycle_varies)
@@ -161,6 +182,22 @@ class AnnualReportPdfRenderer @Inject constructor(
                     )
                 }
         }
+        val comparisonSuffix = if (report.hasMultiYearComparison) {
+            when (val comp = report.comparisonSpec) {
+                is ReportComparisonSpec.CalendarYears -> {
+                    val yearsStr = comp.comparisonYears.sorted().joinToString(", ")
+                    "  ·  ${context.getString(R.string.pdf_period_compared_with_years, yearsStr)}"
+                }
+
+                ReportComparisonSpec.PreviousBillingCycle ->
+                    "  ·  ${context.getString(R.string.pdf_period_incl_previous_cycle)}"
+
+                ReportComparisonSpec.None -> ""
+            }
+        } else {
+            ""
+        }
+        val periodTitle = "$basePeriodTitle$comparisonSuffix"
         val generatedLine = context.getString(
             R.string.pdf_generated_on,
             formatter.formatDate(report.generatedOn),
@@ -182,8 +219,8 @@ class AnnualReportPdfRenderer @Inject constructor(
         formatter: LocalePdfFormatter,
         paints: PdfPaints,
     ) {
-        val sharesHeight = if (report.mediumShares.isNotEmpty()) 26f else 0f
-        val solarSavingsHeight = if (report.totalSolarSavingsEur != null) 20f else 0f
+        val sharesHeight = if (!report.hasMultiYearComparison && report.mediumShares.isNotEmpty()) 26f else 0f
+        val solarSavingsHeight = if (!report.hasMultiYearComparison && report.totalSolarSavingsEur != null) 20f else 0f
         val blockHeight = 76f + sharesHeight + solarSavingsHeight
         writer.ensureSpace(blockHeight)
 
@@ -245,26 +282,272 @@ class AnnualReportPdfRenderer @Inject constructor(
         )
         writer.cursorY += boxHeight + 10f
 
+        // Multi-Year Overview Table (only rendered when comparison active and utility costs exist)
+        val householdComp = report.householdComparison
+        if (householdComp != null && householdComp.rows.size >= 2 && householdComp.hasAnyCostOrPrepayment) {
+            val isMultiMeterHousehold =
+                report.scope == ReportScope.AllActiveMeters && report.meterSections.size > 1
+            drawHouseholdComparisonTable(
+                writer = writer,
+                comparison = householdComp,
+                isMultiMeterHousehold = isMultiMeterHousehold,
+                isBillingCycleMode = report.periodSpec == ReportPeriodSpec.CurrentBillingCycle,
+                formatter = formatter,
+                paints = paints,
+            )
+            writer.cursorY += 8f
+        }
+
         if (report.mediumShares.isNotEmpty()) {
-            val sharesSummary = report.mediumShares.joinToString("   ·   ") { share ->
-                val mediumName = context.getString(share.medium.labelRes())
-                "$mediumName ${share.sharePercent}% (${formatter.formatCurrency(share.netCostEur)})"
+            if (report.hasMultiYearComparison) {
+                drawWrappedCostMixWithDeltas(
+                    writer = writer,
+                    report = report,
+                    formatter = formatter,
+                    paints = paints,
+                )
+            } else {
+                val sharesSummary = report.mediumShares.joinToString("   ·   ") { share ->
+                    val mediumName = context.getString(share.medium.labelRes())
+                    "$mediumName ${share.sharePercent}% (${formatter.formatCurrency(share.netCostEur)})"
+                }
+                val label = "${context.getString(R.string.pdf_summary_cost_mix)}: $sharesSummary"
+                writer.drawText(label, MARGIN_LEFT, writer.cursorY + 10f, paints.bodySmall, CONTENT_WIDTH)
+                writer.cursorY += 20f
             }
-            val label = "${context.getString(R.string.pdf_summary_cost_mix)}: $sharesSummary"
-            writer.drawText(label, MARGIN_LEFT, writer.cursorY + 10f, paints.bodySmall, CONTENT_WIDTH)
-            writer.cursorY += 20f
         }
 
         if (report.totalSolarSavingsEur != null) {
+            val primaryRowSolarDelta = report.householdComparison
+                ?.rows
+                ?.firstOrNull { it.isPrimary }
+                ?.solarSavingsDelta
+            val solarDeltaSuffix = if (report.hasMultiYearComparison && primaryRowSolarDelta != null) {
+                val cell = formatPercentOnlyDeltaCell(
+                    delta = primaryRowSolarDelta,
+                    positiveIsGood = true,
+                    formatter = formatter,
+                )
+                if (cell.text != "—") " (${cell.text})" else ""
+            } else {
+                ""
+            }
             val savingsNote = context.getString(
                 R.string.pdf_summary_balcony_solar_savings,
-                formatter.formatCurrency(report.totalSolarSavingsEur),
+                "${formatter.formatCurrency(report.totalSolarSavingsEur)}$solarDeltaSuffix",
             )
+            writer.ensureSpace(18f)
             writer.drawText(savingsNote, MARGIN_LEFT, writer.cursorY + 10f, paints.bodySmall, CONTENT_WIDTH)
             writer.cursorY += 18f
         }
 
         writer.cursorY += 6f
+    }
+
+    private fun drawWrappedCostMixWithDeltas(
+        writer: PageWriter,
+        report: AnnualReportData,
+        formatter: LocalePdfFormatter,
+        paints: PdfPaints,
+    ) {
+        val prefix = "${context.getString(R.string.pdf_summary_cost_mix)}: "
+        val segments = report.mediumShares.map { share ->
+            val mediumName = context.getString(share.medium.labelRes())
+            val costStr = formatter.formatCurrency(share.netCostEur)
+            val deltaPart = share.priorPeriodDelta?.let { delta ->
+                val formatted = formatPercentOnlyDeltaCell(
+                    delta = delta,
+                    positiveIsGood = false,
+                    formatter = formatter,
+                )
+                if (formatted.text != "—") ", ${formatted.text}" else ""
+            }.orEmpty()
+            "$mediumName ${share.sharePercent}% ($costStr$deltaPart)"
+        }
+        val separator = "   ·   "
+        val lines = mutableListOf<String>()
+        var current = prefix
+        segments.forEachIndexed { idx, seg ->
+            val piece = if (idx == 0) seg else "$separator$seg"
+            val candidate = current + piece
+            if (paints.bodySmall.measureText(candidate) <= CONTENT_WIDTH || current == prefix) {
+                current = candidate
+            } else {
+                lines.add(current)
+                current = seg
+            }
+        }
+        if (current.isNotBlank()) {
+            lines.add(current)
+        }
+        lines.forEach { line ->
+            writer.ensureSpace(14f)
+            writer.drawText(line, MARGIN_LEFT, writer.cursorY + 10f, paints.bodySmall, CONTENT_WIDTH)
+            writer.cursorY += 14f
+        }
+        writer.cursorY += 4f
+    }
+
+    private fun drawHouseholdComparisonTable(
+        writer: PageWriter,
+        comparison: AnnualReportHouseholdComparison,
+        isMultiMeterHousehold: Boolean,
+        isBillingCycleMode: Boolean,
+        formatter: LocalePdfFormatter,
+        paints: PdfPaints,
+    ) {
+        // 6 columns across 515 pt: Period/Year · Days · Cost · Prepay. · Balance · Δ Cost
+        val colYearX = MARGIN_LEFT + 4f
+        val colYearW = 68f
+        val colDaysRight = colYearX + colYearW + 4f + 42f
+        val colDaysW = 42f
+        val colCostRight = colDaysRight + 4f + 86f
+        val colCostW = 86f
+        val colPrepayRight = colCostRight + 4f + 86f
+        val colPrepayW = 86f
+        val colBalanceRight = colPrepayRight + 4f + 82f
+        val colBalanceW = 82f
+        val colDeltaRight = MARGIN_RIGHT - 4f
+        val colDeltaW = 123f
+
+        val periodColLabel = context.getString(
+            if (isBillingCycleMode) R.string.pdf_col_period else R.string.pdf_col_year,
+        )
+        val tableTitle = context.getString(
+            if (isMultiMeterHousehold) {
+                R.string.pdf_multi_year_household_title
+            } else {
+                R.string.pdf_multi_year_overview_title
+            },
+        )
+
+        fun drawTableHeader() {
+            val top = writer.cursorY
+            writer.draw { canvas ->
+                canvas.drawRect(MARGIN_LEFT, top, MARGIN_RIGHT, top + 18f, paints.tableHeaderFill)
+            }
+            val textY = top + 12.5f
+            writer.drawText(periodColLabel, colYearX, textY, paints.tableHeader, colYearW)
+            writer.drawTextRight(context.getString(R.string.pdf_col_days), colDaysRight, textY, paints.tableHeaderRight, colDaysW)
+            writer.drawTextRight(context.getString(R.string.pdf_col_cost), colCostRight, textY, paints.tableHeaderRight, colCostW)
+            writer.drawTextRight(context.getString(R.string.pdf_col_prepayments), colPrepayRight, textY, paints.tableHeaderRight, colPrepayW)
+            writer.drawTextRight(context.getString(R.string.pdf_col_balance), colBalanceRight, textY, paints.tableHeaderRight, colBalanceW)
+            writer.drawTextRight(context.getString(R.string.pdf_col_delta_cost), colDeltaRight, textY, paints.tableHeaderRight, colDeltaW)
+            writer.cursorY = top + 19f
+        }
+
+        val rowCells = comparison.rows.map { row ->
+            formatCurrencyDeltaCell(
+                delta = row.costDelta,
+                positiveIsGood = false,
+                formatter = formatter,
+            )
+        }
+        val trendCell = comparison.totalTrendCostDelta?.let {
+            formatCurrencyDeltaCell(
+                delta = it,
+                positiveIsGood = false,
+                formatter = formatter,
+            )
+        }
+        val anyDayNormalized = rowCells.any { it.usesDayNormalizedMark } || trendCell?.usesDayNormalizedMark == true
+        val anyPartialExcluded = rowCells.any { it.usesPartialExcludedMark } || trendCell?.usesPartialExcludedMark == true
+        val footnoteReserve = if (anyDayNormalized || anyPartialExcluded) 14f else 0f
+
+        // Keep compact 2-3 year tables intact on one page; larger tables paginate cleanly with repeated headers.
+        val minStartHeight = if (comparison.rows.size <= 3) {
+            14f + 19f + (comparison.rows.size * 15.5f) + (if (trendCell != null) 16f else 0f) + footnoteReserve
+        } else {
+            50f
+        }
+        writer.ensureSpace(minStartHeight)
+        writer.drawText(
+            text = tableTitle,
+            x = MARGIN_LEFT,
+            y = writer.cursorY + 9.5f,
+            paint = paints.subHeading,
+            maxWidth = CONTENT_WIDTH,
+        )
+        writer.cursorY += 14f
+        drawTableHeader()
+
+        comparison.rows.forEachIndexed { index, row ->
+            val isFinalRow = trendCell == null && index == comparison.rows.lastIndex
+            val requiredHeight = 16f + if (isFinalRow) footnoteReserve else 0f
+            if (writer.needsNewPage(requiredHeight)) {
+                writer.startNextPage()
+                drawTableHeader()
+            }
+            val rowTop = writer.cursorY
+            drawComparisonRowBackground(
+                writer = writer,
+                rowTop = rowTop,
+                rowHeight = 15.5f,
+                index = index,
+                isPrimary = row.isPrimary,
+                primaryStripeColor = COLOR_PRIMARY_STRIPE,
+                paints = paints,
+            )
+
+            val textY = rowTop + 11.2f
+            val leftPaint = if (row.isPrimary) paints.tableCellBold else paints.tableCell
+            val rightPaint = if (row.isPrimary) paints.tableCellBoldRight else paints.tableCellRight
+
+            val periodLabel = formatPeriodKey(row.periodKey)
+            val daysStr = "${row.coveredDays} d"
+            val costStr = row.totalNetCostEur?.let(formatter::formatCurrency) ?: "—"
+            val prepayStr = row.totalPrepaymentsEur?.let(formatter::formatCurrency) ?: "—"
+            val balanceStr = row.totalBalanceEur?.let { formatter.formatCurrency(it, signed = true) } ?: "—"
+            val balancePaint = Paint(rightPaint).apply {
+                color = when {
+                    row.totalBalanceEur == null -> COLOR_TEXT_SECONDARY
+                    row.totalBalanceEur >= BigDecimal.ZERO -> COLOR_CREDIT
+                    else -> COLOR_DEFICIT
+                }
+            }
+            val deltaCell = rowCells[index]
+            val deltaPaint = Paint(rightPaint).apply { color = deltaCell.color }
+
+            writer.drawText(periodLabel, colYearX, textY, leftPaint, colYearW)
+            writer.drawTextRight(daysStr, colDaysRight, textY, rightPaint, colDaysW)
+            writer.drawTextRight(costStr, colCostRight, textY, rightPaint, colCostW)
+            writer.drawTextRight(prepayStr, colPrepayRight, textY, rightPaint, colPrepayW)
+            writer.drawTextRight(balanceStr, colBalanceRight, textY, balancePaint, colBalanceW)
+            writer.drawTextRight(deltaCell.text, colDeltaRight, textY, deltaPaint, colDeltaW)
+            writer.cursorY = rowTop + 15.5f
+        }
+
+        // Total trend row for 3+ years (oldest -> newest)
+        if (trendCell != null) {
+            if (writer.needsNewPage(18f + footnoteReserve)) {
+                writer.startNextPage()
+                drawTableHeader()
+            }
+            writer.drawDivider()
+            val rowTop = writer.cursorY
+            writer.draw { canvas ->
+                canvas.drawRect(MARGIN_LEFT, rowTop, MARGIN_RIGHT, rowTop + 16f, paints.tableTrendFill)
+            }
+            val textY = rowTop + 11.5f
+            val deltaPaint = Paint(paints.tableCellBoldRight).apply { color = trendCell.color }
+
+            val trendLabel = buildTrendRowLabel(comparison.rows.first().periodKey, comparison.rows.last().periodKey)
+            writer.drawText(trendLabel, colYearX, textY, paints.tableCellBold, colYearW)
+            writer.drawTextRight("—", colDaysRight, textY, paints.tableCellMutedRight, colDaysW)
+            writer.drawTextRight("—", colCostRight, textY, paints.tableCellMutedRight, colCostW)
+            writer.drawTextRight("—", colPrepayRight, textY, paints.tableCellMutedRight, colPrepayW)
+            writer.drawTextRight("—", colBalanceRight, textY, paints.tableCellMutedRight, colBalanceW)
+            writer.drawTextRight(trendCell.text, colDeltaRight, textY, deltaPaint, colDeltaW)
+            writer.cursorY = rowTop + 16f
+        }
+
+        writer.drawDivider()
+        drawComparisonFootnotes(
+            writer = writer,
+            hasDayNormalized = anyDayNormalized,
+            hasPartialExcluded = anyPartialExcluded,
+            paints = paints,
+        )
     }
 
     private fun drawKpiBox(
@@ -291,6 +574,7 @@ class AnnualReportPdfRenderer @Inject constructor(
     private fun drawMeterSection(
         writer: PageWriter,
         section: AnnualReportMeterSection,
+        isBillingCycleMode: Boolean,
         formatter: LocalePdfFormatter,
         paints: PdfPaints,
     ) {
@@ -339,7 +623,7 @@ class AnnualReportPdfRenderer @Inject constructor(
         writer.drawText(metaLine, MARGIN_LEFT + 10f, headerTop + 26f, paints.bodyMuted, CONTENT_WIDTH - 10f)
         writer.cursorY = headerTop + 36f
 
-        // Two-column metrics block: Left = Consumption & Registers, Right = Costs
+        // Two-column metrics block (strictly primary year): Left = Consumption & Registers, Right = Costs
         val colGap = 16f
         val colWidth = (CONTENT_WIDTH - colGap) * 0.5f
         val leftX = MARGIN_LEFT
@@ -369,7 +653,7 @@ class AnnualReportPdfRenderer @Inject constructor(
         )
 
         val avgDayStr = section.averagePerDay?.let {
-            "${formatter.formatReading(it, section.nativeUnit, maxFractionDigits = 2)}${
+            "${formatter.formatReading(it, section.nativeUnit, minFractionDigits = 2, maxFractionDigits = 2)}${
                 context.getString(R.string.unit_per_day)
             }"
         } ?: "–"
@@ -527,7 +811,32 @@ class AnnualReportPdfRenderer @Inject constructor(
 
         writer.cursorY = maxOf(leftY, rightY) + 8f
 
-        // Compact Readings Table
+        // Compact Multi-Year Comparison Table (directly inside metrics block, before primary readings)
+        val comparison = section.multiYearComparison
+        if (comparison != null && comparison.rows.size >= 2) {
+            if (section.meterType.isBalconySolar) {
+                drawBalconySolarComparisonTable(
+                    writer = writer,
+                    comparison = comparison,
+                    accentColor = accentColor,
+                    isBillingCycleMode = isBillingCycleMode,
+                    formatter = formatter,
+                    paints = paints,
+                )
+            } else {
+                drawUtilityMeterComparisonTable(
+                    writer = writer,
+                    comparison = comparison,
+                    accentColor = accentColor,
+                    isBillingCycleMode = isBillingCycleMode,
+                    formatter = formatter,
+                    paints = paints,
+                )
+            }
+            writer.cursorY += 8f
+        }
+
+        // Compact Readings Table (strictly primary year)
         drawReadingsTable(
             writer = writer,
             rows = section.readingRows,
@@ -537,6 +846,541 @@ class AnnualReportPdfRenderer @Inject constructor(
         )
 
         writer.cursorY += 14f
+    }
+
+    private fun drawUtilityMeterComparisonTable(
+        writer: PageWriter,
+        comparison: AnnualReportMeterComparison,
+        accentColor: Int,
+        isBillingCycleMode: Boolean,
+        formatter: LocalePdfFormatter,
+        paints: PdfPaints,
+    ) {
+        // 7 columns across 515 pt with 60 pt Year/Period column (zero ellipsizing in cycle mode)
+        val colYearX = MARGIN_LEFT + 4f
+        val colYearW = 60f
+        val colDaysRight = colYearX + colYearW + 4f + 34f
+        val colDaysW = 34f
+        val colConsRight = colDaysRight + 4f + 74f
+        val colConsW = 74f
+        val colAvgDayRight = colConsRight + 4f + 62f
+        val colAvgDayW = 62f
+        val colNetRight = colAvgDayRight + 4f + 74f
+        val colNetW = 74f
+        val colPriceRight = colNetRight + 4f + 72f
+        val colPriceW = 72f
+        val colDeltaRight = MARGIN_RIGHT - 4f
+        val colDeltaW = 107f
+
+        val periodColLabel = context.getString(
+            if (isBillingCycleMode) R.string.pdf_col_period else R.string.pdf_col_year,
+        )
+        val deltaColLabel = context.getString(
+            if (comparison.isPositivePolarity) R.string.pdf_col_delta_yield else R.string.pdf_col_delta_usage,
+        )
+
+        fun drawTableHeader() {
+            val top = writer.cursorY
+            writer.draw { canvas ->
+                canvas.drawRect(MARGIN_LEFT, top, MARGIN_RIGHT, top + 18f, paints.tableHeaderFill)
+            }
+            val textY = top + 12.5f
+            writer.drawText(periodColLabel, colYearX, textY, paints.tableHeader, colYearW)
+            writer.drawTextRight(context.getString(R.string.pdf_col_days), colDaysRight, textY, paints.tableHeaderRight, colDaysW)
+            writer.drawTextRight(context.getString(R.string.pdf_col_consumption), colConsRight, textY, paints.tableHeaderRight, colConsW)
+            writer.drawTextRight(context.getString(R.string.pdf_col_avg_day), colAvgDayRight, textY, paints.tableHeaderRight, colAvgDayW)
+            writer.drawTextRight(context.getString(R.string.pdf_col_net), colNetRight, textY, paints.tableHeaderRight, colNetW)
+            writer.drawTextRight(context.getString(R.string.pdf_col_avg_price), colPriceRight, textY, paints.tableHeaderRight, colPriceW)
+            writer.drawTextRight(deltaColLabel, colDeltaRight, textY, paints.tableHeaderRight, colDeltaW)
+            writer.cursorY = top + 19f
+        }
+
+        val rowDeltaCells = comparison.rows.map { row ->
+            formatConsumptionDeltaCell(
+                delta = row.consumptionDelta,
+                unit = row.nativeUnit,
+                positiveIsGood = comparison.isPositivePolarity,
+                formatter = formatter,
+            )
+        }
+        val trendConsCell = comparison.totalTrendConsumptionDelta?.let {
+            formatConsumptionDeltaCell(
+                delta = it,
+                unit = comparison.rows.last().nativeUnit,
+                positiveIsGood = comparison.isPositivePolarity,
+                formatter = formatter,
+            )
+        }
+        val trendNetCell = if (trendConsCell != null) {
+            comparison.totalTrendNetCostDelta?.let { netDelta ->
+                formatCompactTrendCurrencyCell(
+                    delta = netDelta,
+                    positiveIsGood = false,
+                    formatter = formatter,
+                )
+            } ?: FormattedDeltaCell("—", COLOR_TEXT_SECONDARY)
+        } else {
+            null
+        }
+        val anyDayNormalized = rowDeltaCells.any { it.usesDayNormalizedMark } ||
+            trendConsCell?.usesDayNormalizedMark == true ||
+            trendNetCell?.usesDayNormalizedMark == true
+        val anyPartialExcluded = rowDeltaCells.any { it.usesPartialExcludedMark } ||
+            trendConsCell?.usesPartialExcludedMark == true ||
+            trendNetCell?.usesPartialExcludedMark == true
+        val footnoteReserve = if (anyDayNormalized || anyPartialExcluded) 14f else 0f
+
+        val minStartHeight = if (comparison.rows.size <= 3) {
+            14f + 19f + (comparison.rows.size * 15.5f) + (if (trendConsCell != null) 16f else 0f) + footnoteReserve
+        } else {
+            50f
+        }
+        writer.ensureSpace(minStartHeight)
+        writer.drawText(
+            text = context.getString(R.string.pdf_multi_year_meter_title),
+            x = MARGIN_LEFT,
+            y = writer.cursorY + 9.5f,
+            paint = paints.subHeading,
+            maxWidth = CONTENT_WIDTH,
+        )
+        writer.cursorY += 14f
+        drawTableHeader()
+
+        comparison.rows.forEachIndexed { index, row ->
+            val isFinalRow = trendConsCell == null && index == comparison.rows.lastIndex
+            val requiredHeight = 16f + if (isFinalRow) footnoteReserve else 0f
+            if (writer.needsNewPage(requiredHeight)) {
+                writer.startNextPage()
+                drawTableHeader()
+            }
+            val rowTop = writer.cursorY
+            drawComparisonRowBackground(
+                writer = writer,
+                rowTop = rowTop,
+                rowHeight = 15.5f,
+                index = index,
+                isPrimary = row.isPrimary,
+                primaryStripeColor = accentColor,
+                paints = paints,
+            )
+
+            val textY = rowTop + 11.2f
+            val leftPaint = if (row.isPrimary) paints.tableCellBold else paints.tableCell
+            val rightPaint = if (row.isPrimary) paints.tableCellBoldRight else paints.tableCellRight
+
+            val periodLabel = formatPeriodKey(row.periodKey)
+            val daysStr = "${row.coveredDays} d"
+            val consStr = formatter.formatReading(row.totalConsumptionRaw, row.nativeUnit, maxFractionDigits = 1)
+            val avgStr = row.averagePerDay?.let {
+                formatter.formatReading(it, row.nativeUnit, minFractionDigits = 2, maxFractionDigits = 2)
+            } ?: "—"
+            val netStr = row.netCostEur?.let(formatter::formatCurrency) ?: "—"
+            val priceStr = row.effectiveUnitPrice?.let(formatter::formatEffectivePrice) ?: "—"
+            val deltaCell = rowDeltaCells[index]
+            val deltaPaint = Paint(rightPaint).apply { color = deltaCell.color }
+
+            writer.drawText(periodLabel, colYearX, textY, leftPaint, colYearW)
+            writer.drawTextRight(daysStr, colDaysRight, textY, rightPaint, colDaysW)
+            writer.drawTextRight(consStr, colConsRight, textY, rightPaint, colConsW)
+            writer.drawTextRight(avgStr, colAvgDayRight, textY, rightPaint, colAvgDayW)
+            writer.drawTextRight(netStr, colNetRight, textY, rightPaint, colNetW)
+            writer.drawTextRight(priceStr, colPriceRight, textY, rightPaint, colPriceW)
+            writer.drawTextRight(deltaCell.text, colDeltaRight, textY, deltaPaint, colDeltaW)
+            writer.cursorY = rowTop + 15.5f
+        }
+
+        // Total trend row for 3+ years (oldest -> newest)
+        if (trendConsCell != null && trendNetCell != null) {
+            if (writer.needsNewPage(18f + footnoteReserve)) {
+                writer.startNextPage()
+                drawTableHeader()
+            }
+            writer.drawDivider()
+            val rowTop = writer.cursorY
+            writer.draw { canvas ->
+                canvas.drawRect(MARGIN_LEFT, rowTop, MARGIN_RIGHT, rowTop + 16f, paints.tableTrendFill)
+            }
+            val textY = rowTop + 11.5f
+            val firstRow = comparison.rows.first()
+            val lastRow = comparison.rows.last()
+            val trendLabel = buildTrendRowLabel(firstRow.periodKey, lastRow.periodKey)
+
+            val consDeltaPaint = Paint(paints.tableCellBoldRight).apply { color = trendConsCell.color }
+            val netDeltaPaint = Paint(paints.tableCellBoldRight).apply { color = trendNetCell.color }
+
+            writer.drawText(trendLabel, colYearX, textY, paints.tableCellBold, colYearW)
+            writer.drawTextRight("—", colDaysRight, textY, paints.tableCellMutedRight, colDaysW)
+            writer.drawTextRight("—", colConsRight, textY, paints.tableCellMutedRight, colConsW)
+            writer.drawTextRight("—", colAvgDayRight, textY, paints.tableCellMutedRight, colAvgDayW)
+            writer.drawTextRight(trendNetCell.text, colNetRight, textY, netDeltaPaint, colNetW)
+            writer.drawTextRight("—", colPriceRight, textY, paints.tableCellMutedRight, colPriceW)
+            writer.drawTextRight(trendConsCell.text, colDeltaRight, textY, consDeltaPaint, colDeltaW)
+            writer.cursorY = rowTop + 16f
+        }
+
+        writer.drawDivider()
+        drawComparisonFootnotes(
+            writer = writer,
+            hasDayNormalized = anyDayNormalized,
+            hasPartialExcluded = anyPartialExcluded,
+            paints = paints,
+        )
+    }
+
+    private fun drawBalconySolarComparisonTable(
+        writer: PageWriter,
+        comparison: AnnualReportMeterComparison,
+        accentColor: Int,
+        isBillingCycleMode: Boolean,
+        formatter: LocalePdfFormatter,
+        paints: PdfPaints,
+    ) {
+        // 6 columns across 515 pt: Year · Days · Generation · Avg./day · Savings · Δ Yield
+        val colYearX = MARGIN_LEFT + 4f
+        val colYearW = 66f
+        val colDaysRight = colYearX + colYearW + 4f + 40f
+        val colDaysW = 40f
+        val colGenRight = colDaysRight + 4f + 92f
+        val colGenW = 92f
+        val colAvgRight = colGenRight + 4f + 80f
+        val colAvgW = 80f
+        val colSavRight = colAvgRight + 4f + 88f
+        val colSavW = 88f
+        val colDeltaRight = MARGIN_RIGHT - 4f
+        val colDeltaW = 121f
+
+        val periodColLabel = context.getString(
+            if (isBillingCycleMode) R.string.pdf_col_period else R.string.pdf_col_year,
+        )
+
+        fun drawTableHeader() {
+            val top = writer.cursorY
+            writer.draw { canvas ->
+                canvas.drawRect(MARGIN_LEFT, top, MARGIN_RIGHT, top + 18f, paints.tableHeaderFill)
+            }
+            val textY = top + 12.5f
+            writer.drawText(periodColLabel, colYearX, textY, paints.tableHeader, colYearW)
+            writer.drawTextRight(context.getString(R.string.pdf_col_days), colDaysRight, textY, paints.tableHeaderRight, colDaysW)
+            writer.drawTextRight(context.getString(R.string.pdf_col_generation), colGenRight, textY, paints.tableHeaderRight, colGenW)
+            writer.drawTextRight(context.getString(R.string.pdf_col_avg_day), colAvgRight, textY, paints.tableHeaderRight, colAvgW)
+            writer.drawTextRight(context.getString(R.string.pdf_col_savings), colSavRight, textY, paints.tableHeaderRight, colSavW)
+            writer.drawTextRight(context.getString(R.string.pdf_col_delta_yield), colDeltaRight, textY, paints.tableHeaderRight, colDeltaW)
+            writer.cursorY = top + 19f
+        }
+
+        val rowDeltaCells = comparison.rows.map { row ->
+            formatConsumptionDeltaCell(
+                delta = row.consumptionDelta,
+                unit = MeasurementUnit.KWH,
+                positiveIsGood = true,
+                formatter = formatter,
+            )
+        }
+        val trendGenCell = comparison.totalTrendConsumptionDelta?.let {
+            formatConsumptionDeltaCell(
+                delta = it,
+                unit = MeasurementUnit.KWH,
+                positiveIsGood = true,
+                formatter = formatter,
+            )
+        }
+        val trendSavCell = if (trendGenCell != null) {
+            comparison.totalTrendSolarSavingsDelta?.let { savDelta ->
+                formatCompactTrendCurrencyCell(
+                    delta = savDelta,
+                    positiveIsGood = true,
+                    formatter = formatter,
+                )
+            } ?: FormattedDeltaCell("—", COLOR_TEXT_SECONDARY)
+        } else {
+            null
+        }
+        val anyDayNormalized = rowDeltaCells.any { it.usesDayNormalizedMark } ||
+            trendGenCell?.usesDayNormalizedMark == true ||
+            trendSavCell?.usesDayNormalizedMark == true
+        val anyPartialExcluded = rowDeltaCells.any { it.usesPartialExcludedMark } ||
+            trendGenCell?.usesPartialExcludedMark == true ||
+            trendSavCell?.usesPartialExcludedMark == true
+        val footnoteReserve = if (anyDayNormalized || anyPartialExcluded) 14f else 0f
+
+        val minStartHeight = if (comparison.rows.size <= 3) {
+            14f + 19f + (comparison.rows.size * 15.5f) + (if (trendGenCell != null) 16f else 0f) + footnoteReserve
+        } else {
+            50f
+        }
+        writer.ensureSpace(minStartHeight)
+        writer.drawText(
+            text = context.getString(R.string.pdf_multi_year_meter_title),
+            x = MARGIN_LEFT,
+            y = writer.cursorY + 9.5f,
+            paint = paints.subHeading,
+            maxWidth = CONTENT_WIDTH,
+        )
+        writer.cursorY += 14f
+        drawTableHeader()
+
+        comparison.rows.forEachIndexed { index, row ->
+            val isFinalRow = trendGenCell == null && index == comparison.rows.lastIndex
+            val requiredHeight = 16f + if (isFinalRow) footnoteReserve else 0f
+            if (writer.needsNewPage(requiredHeight)) {
+                writer.startNextPage()
+                drawTableHeader()
+            }
+            val rowTop = writer.cursorY
+            drawComparisonRowBackground(
+                writer = writer,
+                rowTop = rowTop,
+                rowHeight = 15.5f,
+                index = index,
+                isPrimary = row.isPrimary,
+                primaryStripeColor = accentColor,
+                paints = paints,
+            )
+
+            val textY = rowTop + 11.2f
+            val leftPaint = if (row.isPrimary) paints.tableCellBold else paints.tableCell
+            val rightPaint = if (row.isPrimary) paints.tableCellBoldRight else paints.tableCellRight
+
+            val periodLabel = formatPeriodKey(row.periodKey)
+            val daysStr = "${row.coveredDays} d"
+            val genStr = formatter.formatReading(row.totalConsumptionRaw, MeasurementUnit.KWH, maxFractionDigits = 1)
+            val avgStr = row.averagePerDay?.let {
+                formatter.formatReading(it, MeasurementUnit.KWH, minFractionDigits = 2, maxFractionDigits = 2)
+            } ?: "—"
+            val savStr = row.solarSavingsEur?.let { savings ->
+                val formatted = formatter.formatCurrency(savings)
+                if (row.solarSavingsEstimated) "~$formatted" else "+$formatted"
+            } ?: "—"
+            val deltaCell = rowDeltaCells[index]
+            val deltaPaint = Paint(rightPaint).apply { color = deltaCell.color }
+
+            writer.drawText(periodLabel, colYearX, textY, leftPaint, colYearW)
+            writer.drawTextRight(daysStr, colDaysRight, textY, rightPaint, colDaysW)
+            writer.drawTextRight(genStr, colGenRight, textY, rightPaint, colGenW)
+            writer.drawTextRight(avgStr, colAvgRight, textY, rightPaint, colAvgW)
+            writer.drawTextRight(savStr, colSavRight, textY, rightPaint, colSavW)
+            writer.drawTextRight(deltaCell.text, colDeltaRight, textY, deltaPaint, colDeltaW)
+            writer.cursorY = rowTop + 15.5f
+        }
+
+        // Total trend row for 3+ years (oldest -> newest)
+        if (trendGenCell != null && trendSavCell != null) {
+            if (writer.needsNewPage(18f + footnoteReserve)) {
+                writer.startNextPage()
+                drawTableHeader()
+            }
+            writer.drawDivider()
+            val rowTop = writer.cursorY
+            writer.draw { canvas ->
+                canvas.drawRect(MARGIN_LEFT, rowTop, MARGIN_RIGHT, rowTop + 16f, paints.tableTrendFill)
+            }
+            val textY = rowTop + 11.5f
+            val trendLabel = buildTrendRowLabel(comparison.rows.first().periodKey, comparison.rows.last().periodKey)
+
+            val genDeltaPaint = Paint(paints.tableCellBoldRight).apply { color = trendGenCell.color }
+            val savDeltaPaint = Paint(paints.tableCellBoldRight).apply { color = trendSavCell.color }
+
+            writer.drawText(trendLabel, colYearX, textY, paints.tableCellBold, colYearW)
+            writer.drawTextRight("—", colDaysRight, textY, paints.tableCellMutedRight, colDaysW)
+            writer.drawTextRight("—", colGenRight, textY, paints.tableCellMutedRight, colGenW)
+            writer.drawTextRight("—", colAvgRight, textY, paints.tableCellMutedRight, colAvgW)
+            writer.drawTextRight(trendSavCell.text, colSavRight, textY, savDeltaPaint, colSavW)
+            writer.drawTextRight(trendGenCell.text, colDeltaRight, textY, genDeltaPaint, colDeltaW)
+            writer.cursorY = rowTop + 16f
+        }
+
+        writer.drawDivider()
+        drawComparisonFootnotes(
+            writer = writer,
+            hasDayNormalized = anyDayNormalized,
+            hasPartialExcluded = anyPartialExcluded,
+            paints = paints,
+        )
+    }
+
+    private fun drawComparisonRowBackground(
+        writer: PageWriter,
+        rowTop: Float,
+        rowHeight: Float,
+        index: Int,
+        isPrimary: Boolean,
+        primaryStripeColor: Int,
+        paints: PdfPaints,
+    ) {
+        if (isPrimary) {
+            writer.draw { canvas ->
+                canvas.drawRect(MARGIN_LEFT, rowTop, MARGIN_RIGHT, rowTop + rowHeight, paints.tablePrimaryFill)
+                val stripePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = primaryStripeColor }
+                canvas.drawRect(MARGIN_LEFT, rowTop, MARGIN_LEFT + 2.5f, rowTop + rowHeight, stripePaint)
+            }
+        } else if (index % 2 == 1) {
+            writer.draw { canvas ->
+                canvas.drawRect(MARGIN_LEFT, rowTop, MARGIN_RIGHT, rowTop + rowHeight, paints.tableZebraFill)
+            }
+        }
+    }
+
+    private fun drawComparisonFootnotes(
+        writer: PageWriter,
+        hasDayNormalized: Boolean,
+        hasPartialExcluded: Boolean,
+        paints: PdfPaints,
+    ) {
+        val parts = buildList {
+            if (hasDayNormalized) add(context.getString(R.string.pdf_footnote_day_normalized))
+            if (hasPartialExcluded) add(context.getString(R.string.pdf_footnote_partial_excluded))
+        }
+        if (parts.isEmpty()) return
+        writer.ensureSpace(13f)
+        writer.drawText(
+            text = parts.joinToString("   ·   "),
+            x = MARGIN_LEFT,
+            y = writer.cursorY + 9.5f,
+            paint = paints.footnote,
+            maxWidth = CONTENT_WIDTH,
+        )
+        writer.cursorY += 12.5f
+    }
+
+    private fun formatPeriodKey(key: ReportPeriodKey): String = when (key) {
+        is ReportPeriodKey.CalendarYear -> key.year.toString()
+        is ReportPeriodKey.BillingCycle -> when {
+            key.hasDistinctRanges -> context.getString(
+                if (key.isCurrent) R.string.pdf_cycle_curr_short else R.string.pdf_cycle_prev_short,
+            )
+            key.startYear == key.endYear -> key.startYear.toString()
+            else -> "${key.startYear}/${(key.endYear % 100).toString().padStart(2, '0')}"
+        }
+    }
+
+    private fun buildTrendRowLabel(first: ReportPeriodKey, last: ReportPeriodKey): String {
+        val base = context.getString(R.string.pdf_row_total_trend)
+        if (first is ReportPeriodKey.CalendarYear && last is ReportPeriodKey.CalendarYear) {
+            val shortFirst = (first.year % 100).toString().padStart(2, '0')
+            val shortLast = (last.year % 100).toString().padStart(2, '0')
+            return "$base $shortFirst→$shortLast"
+        }
+        return base
+    }
+
+    private fun deltaSemanticColor(value: BigDecimal, positiveIsGood: Boolean): Int = when {
+        value.compareTo(BigDecimal.ZERO) == 0 -> COLOR_TEXT_SECONDARY
+        value > BigDecimal.ZERO -> if (positiveIsGood) COLOR_CREDIT else COLOR_DEFICIT
+        else -> if (positiveIsGood) COLOR_DEFICIT else COLOR_CREDIT
+    }
+
+    private fun formatCurrencyDeltaCell(
+        delta: PeriodComparisonDelta?,
+        positiveIsGood: Boolean,
+        formatter: LocalePdfFormatter,
+    ): FormattedDeltaCell {
+        if (delta == null) return FormattedDeltaCell("—", COLOR_TEXT_SECONDARY)
+        if (delta.isPartialPeriodExcluded) {
+            return FormattedDeltaCell("— †", COLOR_TEXT_SECONDARY, usesPartialExcludedMark = true)
+        }
+        val pct = delta.percentDelta
+        val abs = delta.absoluteDelta
+        val normStar = if (delta.isDayNormalized) "*" else ""
+        return when {
+            pct != null && delta.showAbsoluteAlongsidePercent && abs != null -> FormattedDeltaCell(
+                text = "${formatter.formatCurrency(abs, signed = true)} (${formatter.formatPercent(pct)}$normStar)",
+                color = deltaSemanticColor(pct, positiveIsGood),
+                usesDayNormalizedMark = delta.isDayNormalized,
+            )
+
+            pct != null -> FormattedDeltaCell(
+                text = "${formatter.formatPercent(pct)}$normStar",
+                color = deltaSemanticColor(pct, positiveIsGood),
+                usesDayNormalizedMark = delta.isDayNormalized,
+            )
+
+            abs != null -> FormattedDeltaCell(
+                text = formatter.formatCurrency(abs, signed = true),
+                color = deltaSemanticColor(abs, positiveIsGood),
+            )
+
+            else -> FormattedDeltaCell("—", COLOR_TEXT_SECONDARY)
+        }
+    }
+
+    private fun formatCompactTrendCurrencyCell(
+        delta: PeriodComparisonDelta,
+        positiveIsGood: Boolean,
+        formatter: LocalePdfFormatter,
+    ): FormattedDeltaCell {
+        if (delta.isPartialPeriodExcluded) {
+            return FormattedDeltaCell("— †", COLOR_TEXT_SECONDARY, usesPartialExcludedMark = true)
+        }
+        val pct = delta.percentDelta
+        val abs = delta.absoluteDelta
+        val normStar = if (delta.isDayNormalized) "*" else ""
+        return when {
+            pct != null -> FormattedDeltaCell(
+                text = "${formatter.formatPercent(pct)}$normStar",
+                color = deltaSemanticColor(pct, positiveIsGood),
+                usesDayNormalizedMark = delta.isDayNormalized,
+            )
+
+            abs != null -> FormattedDeltaCell(
+                text = formatter.formatCurrency(abs, signed = true),
+                color = deltaSemanticColor(abs, positiveIsGood),
+            )
+
+            else -> FormattedDeltaCell("—", COLOR_TEXT_SECONDARY)
+        }
+    }
+
+    private fun formatConsumptionDeltaCell(
+        delta: PeriodComparisonDelta?,
+        unit: MeasurementUnit,
+        positiveIsGood: Boolean,
+        formatter: LocalePdfFormatter,
+    ): FormattedDeltaCell {
+        if (delta == null) return FormattedDeltaCell("—", COLOR_TEXT_SECONDARY)
+        if (delta.isPartialPeriodExcluded) {
+            return FormattedDeltaCell("— †", COLOR_TEXT_SECONDARY, usesPartialExcludedMark = true)
+        }
+        val pct = delta.percentDelta
+        val abs = delta.absoluteDelta
+        val normStar = if (delta.isDayNormalized) "*" else ""
+        val absDigits = if (unit == MeasurementUnit.CUBIC_METER) 1 else 0
+        return when {
+            pct != null && delta.showAbsoluteAlongsidePercent && abs != null -> FormattedDeltaCell(
+                text = "${formatter.formatSignedReading(abs, unit, maxFractionDigits = absDigits)} (${formatter.formatPercent(pct)}$normStar)",
+                color = deltaSemanticColor(pct, positiveIsGood),
+                usesDayNormalizedMark = delta.isDayNormalized,
+            )
+
+            pct != null -> FormattedDeltaCell(
+                text = "${formatter.formatPercent(pct)}$normStar",
+                color = deltaSemanticColor(pct, positiveIsGood),
+                usesDayNormalizedMark = delta.isDayNormalized,
+            )
+
+            abs != null -> FormattedDeltaCell(
+                text = formatter.formatSignedReading(abs, unit, maxFractionDigits = absDigits),
+                color = deltaSemanticColor(abs, positiveIsGood),
+            )
+
+            else -> FormattedDeltaCell("—", COLOR_TEXT_SECONDARY)
+        }
+    }
+
+    private fun formatPercentOnlyDeltaCell(
+        delta: PeriodComparisonDelta,
+        positiveIsGood: Boolean,
+        formatter: LocalePdfFormatter,
+    ): FormattedDeltaCell {
+        if (delta.isPartialPeriodExcluded) {
+            return FormattedDeltaCell("— †", COLOR_TEXT_SECONDARY, usesPartialExcludedMark = true)
+        }
+        val pct = delta.percentDelta ?: return FormattedDeltaCell("—", COLOR_TEXT_SECONDARY)
+        val normStar = if (delta.isDayNormalized) "*" else ""
+        return FormattedDeltaCell(
+            text = "${formatter.formatPercent(pct)}$normStar",
+            color = deltaSemanticColor(pct, positiveIsGood),
+            usesDayNormalizedMark = delta.isDayNormalized,
+        )
     }
 
     private fun drawKeyValueRow(
@@ -676,14 +1520,29 @@ class AnnualReportPdfRenderer @Inject constructor(
             value: BigDecimal,
             unit: MeasurementUnit? = null,
             maxFractionDigits: Int = 3,
+            minFractionDigits: Int = 0,
         ): String {
             val fmt = DecimalFormat("#,##0", symbols).apply {
-                minimumFractionDigits = 0
-                maximumFractionDigits = maxFractionDigits
+                this.minimumFractionDigits = minFractionDigits.coerceIn(0, maxFractionDigits)
+                this.maximumFractionDigits = maxFractionDigits
                 roundingMode = RoundingMode.HALF_UP
             }
             val str = fmt.format(value)
             return if (unit != null) "$str ${unit.symbol}" else str
+        }
+
+        fun formatSignedReading(
+            value: BigDecimal,
+            unit: MeasurementUnit,
+            maxFractionDigits: Int = 1,
+        ): String {
+            val rounded = value.setScale(maxFractionDigits, RoundingMode.HALF_UP)
+            val sign = when {
+                rounded < BigDecimal.ZERO -> "−"
+                rounded > BigDecimal.ZERO -> "+"
+                else -> ""
+            }
+            return "$sign${formatReading(rounded.abs(), unit, maxFractionDigits)}"
         }
 
         fun formatCurrency(value: BigDecimal, signed: Boolean = false): String {
@@ -698,6 +1557,32 @@ class AnnualReportPdfRenderer @Inject constructor(
                 else -> ""
             }
             return "$sign$absFormatted €"
+        }
+
+        fun formatPercent(value: BigDecimal): String {
+            val fmt = DecimalFormat("#,##0.0", symbols).apply {
+                roundingMode = RoundingMode.HALF_UP
+            }
+            val rounded = value.setScale(1, RoundingMode.HALF_UP)
+            val sign = when {
+                rounded < BigDecimal.ZERO -> "−"
+                rounded > BigDecimal.ZERO -> "+"
+                else -> ""
+            }
+            return "$sign${fmt.format(rounded.abs())} %"
+        }
+
+        fun formatEffectivePrice(price: EffectiveUnitPrice): String {
+            val fmt = DecimalFormat("#,##0.00", symbols).apply {
+                roundingMode = RoundingMode.HALF_UP
+            }
+            val rounded = price.value.setScale(2, RoundingMode.HALF_UP)
+            val sign = if (rounded < BigDecimal.ZERO) "−" else ""
+            val unitSuffix = when (price.unit) {
+                EffectivePriceUnit.CT_PER_KWH -> "ct/kWh"
+                EffectivePriceUnit.EUR_PER_M3 -> "€/m³"
+            }
+            return "$sign${fmt.format(rounded.abs())} $unitSuffix"
         }
     }
 
@@ -799,6 +1684,11 @@ class AnnualReportPdfRenderer @Inject constructor(
             textSize = 11.5f
             typeface = Typeface.create(Typeface.SANS_SERIF, Typeface.BOLD)
         }
+        val subHeading = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = COLOR_TEXT_PRIMARY
+            textSize = 9.0f
+            typeface = Typeface.create(Typeface.SANS_SERIF, Typeface.BOLD)
+        }
         val bodyMuted = Paint(Paint.ANTI_ALIAS_FLAG).apply {
             color = COLOR_TEXT_SECONDARY
             textSize = 9f
@@ -832,6 +1722,11 @@ class AnnualReportPdfRenderer @Inject constructor(
             textAlign = Paint.Align.RIGHT
             typeface = Typeface.create(Typeface.SANS_SERIF, Typeface.NORMAL)
         }
+        val footnote = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = COLOR_TEXT_SECONDARY
+            textSize = 7.5f
+            typeface = Typeface.create(Typeface.SANS_SERIF, Typeface.ITALIC)
+        }
         val kpiValueRight = Paint(Paint.ANTI_ALIAS_FLAG).apply {
             color = COLOR_TEXT_PRIMARY
             textSize = 12f
@@ -840,7 +1735,7 @@ class AnnualReportPdfRenderer @Inject constructor(
         }
         val tableHeader = Paint(Paint.ANTI_ALIAS_FLAG).apply {
             color = COLOR_TEXT_PRIMARY
-            textSize = 8.2f
+            textSize = 8.0f
             typeface = Typeface.create(Typeface.SANS_SERIF, Typeface.BOLD)
         }
         val tableHeaderRight = Paint(tableHeader).apply {
@@ -848,10 +1743,21 @@ class AnnualReportPdfRenderer @Inject constructor(
         }
         val tableCell = Paint(Paint.ANTI_ALIAS_FLAG).apply {
             color = COLOR_TEXT_PRIMARY
-            textSize = 8.2f
+            textSize = 8.0f
             typeface = Typeface.create(Typeface.SANS_SERIF, Typeface.NORMAL)
         }
         val tableCellRight = Paint(tableCell).apply {
+            textAlign = Paint.Align.RIGHT
+        }
+        val tableCellMutedRight = Paint(tableCellRight).apply {
+            color = COLOR_TEXT_SECONDARY
+        }
+        val tableCellBold = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = COLOR_TEXT_PRIMARY
+            textSize = 8.0f
+            typeface = Typeface.create(Typeface.SANS_SERIF, Typeface.BOLD)
+        }
+        val tableCellBoldRight = Paint(tableCellBold).apply {
             textAlign = Paint.Align.RIGHT
         }
         val divider = Paint(Paint.ANTI_ALIAS_FLAG).apply {
@@ -875,6 +1781,14 @@ class AnnualReportPdfRenderer @Inject constructor(
             color = Color.rgb(0xFA, 0xFB, 0xFC)
             style = Paint.Style.FILL
         }
+        val tablePrimaryFill = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = Color.rgb(0xED, 0xF2, 0xFA)
+            style = Paint.Style.FILL
+        }
+        val tableTrendFill = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = Color.rgb(0xF3, 0xF5, 0xF8)
+            style = Paint.Style.FILL
+        }
     }
 
     companion object {
@@ -889,6 +1803,7 @@ class AnnualReportPdfRenderer @Inject constructor(
 
         private val COLOR_TEXT_PRIMARY = Color.rgb(0x11, 0x18, 0x27)
         private val COLOR_TEXT_SECONDARY = Color.rgb(0x4B, 0x55, 0x63)
+        private val COLOR_PRIMARY_STRIPE = Color.rgb(0x1D, 0x4E, 0xD8)
         private val COLOR_CREDIT = Color.rgb(0x05, 0x96, 0x69)
         private val COLOR_DEFICIT = Color.rgb(0xDC, 0x26, 0x26)
 

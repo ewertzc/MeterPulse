@@ -154,11 +154,13 @@ internal object WidgetChartBitmapRenderer {
         points: List<Float>,
         medium: UtilityMedium,
         isDark: Boolean,
+        widthPx: Int = WidgetGraphicSpecs.SPARKLINE_WIDTH_PX,
+        heightPx: Int = WidgetGraphicSpecs.SPARKLINE_HEIGHT_PX,
     ): Bitmap? {
         if (points.size < 2) return null
 
-        val width = WidgetGraphicSpecs.SPARKLINE_WIDTH_PX
-        val height = WidgetGraphicSpecs.SPARKLINE_HEIGHT_PX
+        val width = widthPx.coerceAtLeast(16)
+        val height = heightPx.coerceAtLeast(12)
         val bitmap = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888)
         val canvas = Canvas(bitmap)
 

@@ -117,6 +117,22 @@ class ReadingPhotoStorage @Inject constructor(
         }
     }
 
+    override suspend fun committedPhotoExists(photoPath: String): Boolean = withContext(Dispatchers.IO) {
+        resolveCommittedPhotoFile(photoPath) != null
+    }
+
+    /**
+     * Resolves an existing committed proof photo strictly inside `filesDir/reading_photos/`
+     * without creating missing directories. Enforces canonical path confinement against traversal.
+     */
+    internal fun resolveCommittedPhotoFile(photoPath: String?): File? {
+        if (photoPath.isNullOrBlank()) return null
+        val dir = File(context.filesDir, COMMITTED_DIR_NAME)
+        if (!dir.isDirectory) return null
+        val file = resolveSafeFile(photoPath, dir) ?: return null
+        return file.takeIf { it.exists() && it.isFile }
+    }
+
     /**
      * Extracts a safe single-segment filename for backup export if [photoPath] points inside
      * `filesDir/reading_photos/`. Never leaks absolute directory paths into backup JSON.

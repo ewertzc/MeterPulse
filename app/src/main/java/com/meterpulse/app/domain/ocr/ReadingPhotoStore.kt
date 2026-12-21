@@ -28,6 +28,13 @@ interface ReadingPhotoStore {
      */
     suspend fun pruneStalePendingPhotos(maxAgeMillis: Long = DEFAULT_PENDING_MAX_AGE_MILLIS)
 
+    /**
+     * Checks whether a committed proof photo at [photoPath] exists inside app-private storage
+     * (`filesDir/reading_photos/`). Enforces directory confinement; returns `false` for invalid,
+     * missing, or out-of-scope paths.
+     */
+    suspend fun committedPhotoExists(photoPath: String): Boolean = false
+
     companion object {
         const val DEFAULT_PENDING_MAX_AGE_MILLIS: Long = 24L * 60L * 60L * 1_000L
     }

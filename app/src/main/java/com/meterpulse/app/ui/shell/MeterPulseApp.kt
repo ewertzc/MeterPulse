@@ -89,6 +89,7 @@ import com.meterpulse.app.ui.analytics.AnalyticsScreen
 import com.meterpulse.app.ui.analytics.AnalyticsViewModel
 import com.meterpulse.app.ui.common.labelRes
 import com.meterpulse.app.ui.components.mediumIcon
+import com.meterpulse.app.ui.contracts.BillCheckScreen
 import com.meterpulse.app.ui.contracts.ContractsDialogs
 import com.meterpulse.app.ui.contracts.ContractsEvent
 import com.meterpulse.app.ui.contracts.ContractsScreen
@@ -110,6 +111,9 @@ import com.meterpulse.app.ui.qr.QrScannerScreen
 import com.meterpulse.app.ui.report.AnnualReportExportEvent
 import com.meterpulse.app.ui.report.AnnualReportExportSheet
 import com.meterpulse.app.ui.report.AnnualReportExportViewModel
+import com.meterpulse.app.ui.report.HandoverProtocolExportEvent
+import com.meterpulse.app.ui.report.HandoverProtocolExportSheet
+import com.meterpulse.app.ui.report.HandoverProtocolExportViewModel
 import com.meterpulse.app.ui.report.ProviderReportScreen
 import com.meterpulse.app.ui.settings.CsvImportScreen
 import com.meterpulse.app.ui.settings.HomeAssistantScreen
@@ -125,6 +129,7 @@ fun MeterPulseApp(
     analyticsViewModel: AnalyticsViewModel = hiltViewModel(),
     contractsViewModel: ContractsViewModel = hiltViewModel(),
     annualReportViewModel: AnnualReportExportViewModel = hiltViewModel(),
+    handoverProtocolViewModel: HandoverProtocolExportViewModel = hiltViewModel(),
     qrLabelExportViewModel: QrLabelExportViewModel = hiltViewModel(),
     pendingReminderAction: ReminderLaunchAction? = null,
     onConsumeReminderAction: () -> Unit = {},
@@ -136,6 +141,7 @@ fun MeterPulseApp(
     val analyticsState by analyticsViewModel.uiState.collectAsStateWithLifecycle()
     val contractsState by contractsViewModel.uiState.collectAsStateWithLifecycle()
     val annualReportState by annualReportViewModel.uiState.collectAsStateWithLifecycle()
+    val handoverProtocolState by handoverProtocolViewModel.uiState.collectAsStateWithLifecycle()
 
     val context = LocalContext.current
     val resources = LocalResources.current
@@ -167,6 +173,11 @@ fun MeterPulseApp(
     val pdfExportSafLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.CreateDocument("application/pdf"),
         onResult = annualReportViewModel::onSafDestinationSelected,
+    )
+
+    val handoverPdfSafLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.CreateDocument("application/pdf"),
+        onResult = handoverProtocolViewModel::onSafDestinationSelected,
     )
 
     LaunchedEffect(annualReportViewModel) {
@@ -202,6 +213,46 @@ fun MeterPulseApp(
                     )
 
                 is AnnualReportExportEvent.ExportFailed ->
+                    snackbarHostState.showSnackbar(
+                        resources.getString(R.string.pdf_export_failed, event.reason ?: "I/O"),
+                    )
+            }
+        }
+    }
+
+    LaunchedEffect(handoverProtocolViewModel) {
+        handoverProtocolViewModel.events.collect { event ->
+            when (event) {
+                is HandoverProtocolExportEvent.LaunchSafCreatePdf ->
+                    handoverPdfSafLauncher.launch(event.suggestedFileName)
+
+                is HandoverProtocolExportEvent.LaunchSharePdf -> {
+                    val shareIntent = Intent(Intent.ACTION_SEND).apply {
+                        type = "application/pdf"
+                        putExtra(Intent.EXTRA_STREAM, event.uri)
+                        putExtra(Intent.EXTRA_SUBJECT, event.fileName.removeSuffix(".pdf"))
+                        clipData = ClipData.newRawUri("", event.uri)
+                        addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                    }
+                    val chooser = Intent.createChooser(
+                        shareIntent,
+                        resources.getString(R.string.handover_share_chooser_title),
+                    ).apply {
+                        addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                    }
+                    runCatching { context.startActivity(chooser) }.onFailure { err ->
+                        snackbarHostState.showSnackbar(
+                            resources.getString(R.string.pdf_export_failed, err.message ?: "Share"),
+                        )
+                    }
+                }
+
+                is HandoverProtocolExportEvent.SavedSuccessfully ->
+                    snackbarHostState.showSnackbar(
+                        resources.getString(R.string.pdf_export_saved_snackbar, event.fileName),
+                    )
+
+                is HandoverProtocolExportEvent.ExportFailed ->
                     snackbarHostState.showSnackbar(
                         resources.getString(R.string.pdf_export_failed, event.reason ?: "I/O"),
                     )
@@ -673,6 +724,9 @@ fun MeterPulseApp(
                         onCompareTariff = { contractId ->
                             navController.navigate(MeterPulseDestination.TariffSimulator(contractId))
                         },
+                        onCheckBill = { contractId ->
+                            navController.navigate(MeterPulseDestination.BillChecker(contractId))
+                        },
                     )
                 }
 
@@ -682,11 +736,20 @@ fun MeterPulseApp(
                     )
                 }
 
+                composable<MeterPulseDestination.BillChecker> {
+                    BillCheckScreen(
+                        onBack = { navController.popBackStack() },
+                    )
+                }
+
                 composable<MeterPulseDestination.ProviderReport> {
                     ProviderReportScreen(
                         onBack = { navController.popBackStack() },
                         onRecordNewReading = { meterId ->
                             dashboardViewModel.openQuickReadingSheet(preselectedMeterId = meterId)
+                        },
+                        onOpenHandoverProtocol = {
+                            handoverProtocolViewModel.openSheet()
                         },
                     )
                 }
@@ -702,6 +765,9 @@ fun MeterPulseApp(
                         },
                         onOpenAnnualReport = {
                             annualReportViewModel.openSheet()
+                        },
+                        onOpenHandoverProtocol = {
+                            handoverProtocolViewModel.openSheet()
                         },
                         onPrintAllQrLabels = {
                             qrLabelExportViewModel.exportAllActiveMeterLabels(activeMeters)
@@ -863,10 +929,32 @@ fun MeterPulseApp(
         AnnualReportExportSheet(
             state = annualReportState,
             onSelectPeriod = annualReportViewModel::selectPeriod,
+            onToggleComparisonYear = annualReportViewModel::toggleComparisonYear,
+            onToggleAllComparisonYears = annualReportViewModel::toggleAllComparisonYears,
+            onToggleComparePreviousCycle = annualReportViewModel::setComparePreviousCycle,
             onSelectScope = annualReportViewModel::selectScope,
             onSaveViaSaf = annualReportViewModel::requestSavePdfViaSaf,
             onSharePdf = annualReportViewModel::requestSharePdf,
             onDismiss = annualReportViewModel::dismissSheet,
+        )
+    }
+
+    // Handover Protocol PDF Export Sheet (accessible from Settings and Provider Report)
+    if (handoverProtocolState.isVisible) {
+        HandoverProtocolExportSheet(
+            state = handoverProtocolState,
+            onSelectReason = handoverProtocolViewModel::selectReason,
+            onSelectDate = handoverProtocolViewModel::selectHandoverDate,
+            onAddressChange = handoverProtocolViewModel::updatePropertyAddress,
+            onFromNameChange = handoverProtocolViewModel::updateHandoverFromName,
+            onToNameChange = handoverProtocolViewModel::updateHandoverToName,
+            onNotesChange = handoverProtocolViewModel::updateNotes,
+            onToggleShowArchived = handoverProtocolViewModel::setShowArchivedMeters,
+            onToggleMeter = handoverProtocolViewModel::toggleMeterSelection,
+            onToggleIncludePhotos = handoverProtocolViewModel::setIncludePhotos,
+            onSaveViaSaf = handoverProtocolViewModel::requestSavePdfViaSaf,
+            onSharePdf = handoverProtocolViewModel::requestSharePdf,
+            onDismiss = handoverProtocolViewModel::dismissSheet,
         )
     }
 

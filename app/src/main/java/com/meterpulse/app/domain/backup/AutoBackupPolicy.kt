@@ -71,7 +71,7 @@ object AutoBackupPolicy {
 
     private val FILENAME_REGEX = Regex("""^MeterPulse-AutoBackup-(\d{8}-\d{6})\.json$""")
     private val TIMESTAMP_FORMATTER: DateTimeFormatter = DateTimeFormatter.ofPattern("yyyyMMdd-HHmmss")
-    private const val MILLIS_PER_DAY = 86_400_000L
+    internal const val MILLIS_PER_DAY = 86_400_000L
 
     fun formatAutoBackupFileName(timestamp: LocalDateTime): String =
         "$FILE_PREFIX${timestamp.format(TIMESTAMP_FORMATTER)}$FILE_SUFFIX"
