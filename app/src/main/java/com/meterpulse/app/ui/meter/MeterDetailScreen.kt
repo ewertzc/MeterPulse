@@ -16,24 +16,18 @@ import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
-import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.Archive
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.Close
-import androidx.compose.material.icons.rounded.DeleteOutline
-import androidx.compose.material.icons.rounded.Description
 import androidx.compose.material.icons.rounded.Edit
-import androidx.compose.material.icons.rounded.PhotoCamera
 import androidx.compose.material.icons.rounded.QrCode2
-import androidx.compose.material.icons.rounded.SwapHoriz
-import androidx.compose.material.icons.rounded.Verified
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -44,7 +38,6 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
-import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SheetValue
@@ -65,10 +58,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.res.stringResource
-import androidx.compose.ui.semantics.contentDescription
-import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
@@ -84,16 +74,13 @@ import com.meterpulse.app.domain.model.MeasurementUnit
 import com.meterpulse.app.domain.model.Meter
 import com.meterpulse.app.domain.model.MeterType
 import com.meterpulse.app.domain.model.MeterWithRegisters
-import com.meterpulse.app.domain.model.ReadingKind
 import com.meterpulse.app.domain.usecase.ReadingHistoryItem
 import com.meterpulse.app.ui.common.GermanNumberFormat
 import com.meterpulse.app.ui.common.labelRes
 import com.meterpulse.app.ui.components.DateSelectorField
-import com.meterpulse.app.ui.components.MediumSemanticBadge
 import com.meterpulse.app.ui.components.MeterPulseCard
 import com.meterpulse.app.ui.components.OutlierPreSaveConfirmationDialog
 import com.meterpulse.app.ui.components.PlausibilityFindingsBanner
-import com.meterpulse.app.ui.components.PrepaymentRecommendationLine
 import com.meterpulse.app.ui.ocr.ProofPhotoViewerDialog
 import com.meterpulse.app.ui.theme.MeterPulseThemeTokens
 import com.meterpulse.app.ui.theme.withTabularNumerals
@@ -105,6 +92,7 @@ fun MeterDetailScreen(
     onBack: () -> Unit,
     onQuickReadClick: (meterId: Long) -> Unit,
     onReplacedWithNewMeter: (newMeterId: Long) -> Unit,
+    onOpenAnalytics: (supplyPointId: Long) -> Unit = {},
     onExportQrLabel: (Meter) -> Unit = {},
     viewModel: MeterDetailViewModel = hiltViewModel(),
 ) {
@@ -206,124 +194,70 @@ fun MeterDetailScreen(
             }
         } else {
             val meter = meterWithRegisters.meter
+            val insights = uiState.insights
+            val showRegisterBadge = meterWithRegisters.registers.size > 1
+
             LazyColumn(
                 modifier = Modifier
                     .fillMaxSize()
                     .padding(innerPadding),
-                contentPadding = PaddingValues(horizontal = 16.dp, vertical = 12.dp),
-                verticalArrangement = Arrangement.spacedBy(12.dp),
+                contentPadding = PaddingValues(horizontal = 16.dp, vertical = 10.dp),
+                verticalArrangement = Arrangement.Top,
             ) {
-                // Meter info card + quick actions
+                // 1. Compact above-the-fold Meter Header Card
                 item(key = "meter_info") {
-                    MeterPulseCard {
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                        ) {
-                            MediumSemanticBadge(
-                                medium = meter.meterType.primaryMedium,
-                                labelOverride = stringResource(meter.meterType.labelRes()),
-                            )
-                            if (!meter.isActive) {
-                                Surface(
-                                    shape = RoundedCornerShape(999.dp),
-                                    color = MaterialTheme.colorScheme.surfaceContainer,
-                                ) {
-                                    Text(
-                                        text = stringResource(R.string.meter_detail_archived_badge),
-                                        style = MaterialTheme.typography.labelSmall,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
-                                    )
-                                }
-                            }
-                        }
-
-                        Text(
-                            text = stringResource(R.string.meter_detail_number_line, meter.meterNumber),
-                            style = MaterialTheme.typography.bodyMedium.withTabularNumerals(),
-                            color = MaterialTheme.colorScheme.onSurface,
-                        )
-
-                        val locPart = meter.location?.takeIf { it.isNotBlank() }?.let {
-                            stringResource(R.string.meter_detail_location_part, it)
-                        }
-                        val rolloverPart = meter.rolloverDigits?.let {
-                            stringResource(R.string.meter_detail_rollover_part, it)
-                        }
-                        val installedPart = meter.installedOn?.let {
-                            stringResource(R.string.meter_detail_installed_part, GermanNumberFormat.formatDate(it))
-                        }
-                        val removedPart = meter.removedOn?.let {
-                            stringResource(R.string.meter_detail_removed_part, GermanNumberFormat.formatDate(it))
-                        }
-                        val details = listOfNotNull(locPart, rolloverPart, installedPart, removedPart)
-                        if (details.isNotEmpty()) {
-                            Text(
-                                text = details.joinToString(" · "),
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            )
-                        }
-
-                        uiState.balconySolarSummary?.let { solarSummary ->
-                            HorizontalDivider(
-                                color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f),
-                            )
+                    MeterDetailHeaderCard(
+                        meterWithRegisters = meterWithRegisters,
+                        latestRegisterReadings = insights.latestRegisterReadings,
+                        latestReadingDate = insights.latestReadingDate,
+                        prepaymentRecommendation = uiState.prepaymentRecommendation,
+                        balconySolarSummary = uiState.balconySolarSummary,
+                        onQuickReadClick = { onQuickReadClick(meter.id) },
+                        onReplaceClick = viewModel::openReplacementWizard,
+                        balconySolarBlock = { solarSummary ->
                             BalconySolarDetailSummaryBlock(summary = solarSummary)
-                        }
-
-                        uiState.prepaymentRecommendation?.let { recommendation ->
-                            HorizontalDivider(
-                                color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f),
-                            )
-                            PrepaymentRecommendationLine(recommendation = recommendation)
-                        }
-
-                        if (meter.isActive) {
-                            FlowRow(
-                                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                                verticalArrangement = Arrangement.spacedBy(8.dp),
-                            ) {
-                                FilledTonalButton(
-                                    onClick = { onQuickReadClick(meter.id) },
-                                    modifier = Modifier.defaultMinSize(minHeight = 48.dp),
-                                ) {
-                                    Icon(
-                                        imageVector = Icons.Rounded.Add,
-                                        contentDescription = null,
-                                        modifier = Modifier.size(18.dp),
-                                    )
-                                    Text(stringResource(R.string.action_add_reading))
-                                }
-                                OutlinedButton(
-                                    onClick = viewModel::openReplacementWizard,
-                                    modifier = Modifier.defaultMinSize(minHeight = 48.dp),
-                                ) {
-                                    Icon(
-                                        imageVector = Icons.Rounded.SwapHoriz,
-                                        contentDescription = null,
-                                        modifier = Modifier.size(18.dp),
-                                    )
-                                    Text(stringResource(R.string.meter_detail_replace_action))
-                                }
-                            }
-                        }
-                    }
-                }
-
-                // History Header
-                item(key = "history_header") {
-                    Text(
-                        text = stringResource(R.string.meter_detail_history_header, uiState.history.size),
-                        style = MaterialTheme.typography.titleMedium,
-                        color = MaterialTheme.colorScheme.onBackground,
-                        modifier = Modifier.padding(top = 4.dp),
+                        },
+                        modifier = Modifier.padding(bottom = 10.dp),
                     )
                 }
 
-                if (uiState.history.isEmpty()) {
+                // 2. Interactive Native Compose Canvas Trend Chart + Analytics deep-link
+                item(key = "detail_chart") {
+                    MeterDetailChartCard(
+                        meterName = meter.name,
+                        medium = meter.meterType.primaryMedium,
+                        chart = insights.chart,
+                        canOpenAnalytics = uiState.canOpenAnalytics,
+                        onOpenAnalytics = { onOpenAnalytics(meter.supplyPointId) },
+                        modifier = Modifier.padding(bottom = 10.dp),
+                    )
+                }
+
+                // 3. Visual 12-Month Reading Activity Strip + Rhythm Line
+                insights.activityStrip?.let { strip ->
+                    item(key = "activity_strip") {
+                        ReadingActivityStripCard(
+                            medium = meter.meterType.primaryMedium,
+                            strip = strip,
+                            selectedMonthFilter = insights.effectiveMonthFilter,
+                            onSelectYear = viewModel::selectActivityYear,
+                            onToggleMonth = viewModel::toggleMonthFilter,
+                            modifier = Modifier.padding(bottom = 10.dp),
+                        )
+                    }
+                }
+
+                // 4. Compact Visual Reading Timeline
+                item(key = "history_header") {
+                    ReadingHistorySectionHeader(
+                        visibleCount = insights.visibleHistoryCount,
+                        activeMonthFilter = insights.effectiveMonthFilter,
+                        onClearMonthFilter = viewModel::clearMonthFilter,
+                        modifier = Modifier.padding(bottom = 4.dp),
+                    )
+                }
+
+                if (insights.timelineGroups.isEmpty()) {
                     item(key = "history_empty") {
                         MeterPulseCard {
                             Text(
@@ -339,21 +273,46 @@ fun MeterDetailScreen(
                         }
                     }
                 } else {
-                    items(
-                        items = uiState.history,
-                        key = { it.reading.id },
-                    ) { item ->
-                        ReadingHistoryCard(
-                            item = item,
-                            showRegisterBadge = meterWithRegisters.registers.size > 1,
-                            onEdit = { viewModel.openEditReading(item) },
-                            onDelete = { viewModel.requestDeleteReading(item) },
-                            onViewPhoto = { viewingPhotoItem = item },
-                        )
+                    val lastGroupIndex = insights.timelineGroups.lastIndex
+                    insights.timelineGroups.forEachIndexed { groupIdx, group ->
+                        item(key = "month_header_${group.yearMonth}") {
+                            ReadingTimelineMonthHeader(
+                                yearMonth = group.yearMonth,
+                                entryCount = group.rows.size,
+                                modifier = Modifier.padding(top = 4.dp, bottom = 4.dp),
+                            )
+                        }
+
+                        val isLastGroup = groupIdx == lastGroupIndex
+                        itemsIndexed(
+                            items = group.rows,
+                            key = { _, row -> row.item.reading.id },
+                        ) { rowIdx, row ->
+                            val isFirstInSegment = rowIdx == 0
+                            val isLastInTimeline = isLastGroup && rowIdx == group.rows.lastIndex
+                            ReadingTimelineRowCard(
+                                row = row,
+                                showRegisterBadge = showRegisterBadge,
+                                isFirstInTimeline = isFirstInSegment,
+                                isLastInTimeline = isLastInTimeline,
+                                onEdit = { viewModel.openEditReading(row.item) },
+                                onDelete = { viewModel.requestDeleteReading(row.item) },
+                                onViewPhoto = { viewingPhotoItem = row.item },
+                            )
+                        }
+
+                        group.gapDaysAfterGroup?.let { gapDays ->
+                            item(key = "timeline_gap_${group.yearMonth}") {
+                                ReadingTimelineGapRow(
+                                    gapDays = gapDays,
+                                    modifier = Modifier.padding(bottom = 2.dp),
+                                )
+                            }
+                        }
                     }
                 }
 
-                item { Spacer(modifier = Modifier.height(24.dp)) }
+                item(key = "bottom_spacer") { Spacer(modifier = Modifier.height(24.dp)) }
             }
         }
     }
@@ -615,202 +574,6 @@ private fun BalconySolarDetailSummaryBlock(
             Text(
                 text = rateNote,
                 style = MaterialTheme.typography.bodySmall.withTabularNumerals(),
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
-        }
-    }
-}
-
-@OptIn(ExperimentalLayoutApi::class)
-@Composable
-private fun ReadingHistoryCard(
-    item: ReadingHistoryItem,
-    showRegisterBadge: Boolean,
-    onEdit: () -> Unit,
-    onDelete: () -> Unit,
-    onViewPhoto: () -> Unit,
-) {
-    val pair = MeterPulseThemeTokens.semanticColors.forMedium(item.register.medium)
-    val reading = item.reading
-
-    MeterPulseCard {
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.SpaceBetween,
-        ) {
-            Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                ) {
-                    Text(
-                        text = GermanNumberFormat.formatDate(reading.readingDate),
-                        style = MaterialTheme.typography.labelLarge.withTabularNumerals(),
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                    if (showRegisterBadge) {
-                        MediumSemanticBadge(
-                            medium = item.register.medium,
-                            labelOverride = item.register.obisCode ?: stringResource(item.register.role.labelRes()),
-                        )
-                    }
-                }
-                Text(
-                    text = GermanNumberFormat.formatReading(reading.value, item.register.unit),
-                    style = MaterialTheme.typography.titleLarge.withTabularNumerals(),
-                    color = MaterialTheme.colorScheme.onSurface,
-                )
-            }
-
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                IconButton(
-                    onClick = onEdit,
-                    modifier = Modifier.defaultMinSize(minWidth = 48.dp, minHeight = 48.dp),
-                ) {
-                    Icon(
-                        imageVector = Icons.Rounded.Edit,
-                        contentDescription = stringResource(R.string.meter_detail_edit_reading_cd),
-                    )
-                }
-                IconButton(
-                    onClick = onDelete,
-                    modifier = Modifier.defaultMinSize(minWidth = 48.dp, minHeight = 48.dp),
-                ) {
-                    Icon(
-                        imageVector = Icons.Rounded.DeleteOutline,
-                        contentDescription = stringResource(R.string.meter_detail_delete_reading_cd),
-                        tint = MaterialTheme.colorScheme.error,
-                    )
-                }
-            }
-        }
-
-        if (item.deltaFromPrevious != null) {
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(10.dp),
-            ) {
-                Text(
-                    text = GermanNumberFormat.formatDelta(item.deltaFromPrevious, item.register.unit),
-                    style = MaterialTheme.typography.labelLarge.withTabularNumerals(),
-                    color = pair.accent,
-                )
-                if (item.dailyAverage != null) {
-                    Text(
-                        text = GermanNumberFormat.formatDailyAverage(
-                            value = item.dailyAverage,
-                            unit = item.register.unit,
-                            perDaySuffix = stringResource(R.string.unit_per_day),
-                        ),
-                        style = MaterialTheme.typography.labelMedium.withTabularNumerals(),
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                }
-                if (item.daysFromPrevious != null && item.daysFromPrevious > 0L) {
-                    Text(
-                        text = stringResource(R.string.meter_detail_days_parenthetical, item.daysFromPrevious),
-                        style = MaterialTheme.typography.labelSmall.withTabularNumerals(),
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                }
-            }
-        }
-
-        // Beleg-Badges: Gemeldet, Notiz, Foto, Überlauf, ReadingKind
-        val hasBadges = reading.reportedToProvider ||
-            !reading.note.isNullOrBlank() ||
-            !reading.photoPath.isNullOrBlank() ||
-            reading.isRollover ||
-            reading.kind != ReadingKind.REGULAR
-
-        if (hasBadges) {
-            FlowRow(
-                horizontalArrangement = Arrangement.spacedBy(6.dp),
-                verticalArrangement = Arrangement.spacedBy(6.dp),
-            ) {
-                when (reading.kind) {
-                    ReadingKind.INITIAL -> BelegChip(text = stringResource(R.string.meter_detail_kind_initial))
-                    ReadingKind.REPLACEMENT_CLOSING -> BelegChip(text = stringResource(R.string.meter_detail_kind_closing))
-                    ReadingKind.REPLACEMENT_OPENING -> BelegChip(text = stringResource(R.string.meter_detail_kind_opening))
-                    ReadingKind.REGULAR -> Unit
-                }
-                if (reading.reportedToProvider) {
-                    BelegChip(text = stringResource(R.string.meter_detail_badge_reported), icon = Icons.Rounded.Verified)
-                }
-                if (!reading.note.isNullOrBlank()) {
-                    BelegChip(text = stringResource(R.string.meter_detail_badge_note), icon = Icons.Rounded.Description)
-                }
-                if (!reading.photoPath.isNullOrBlank()) {
-                    val openPhotoCd = stringResource(R.string.photo_viewer_open_cd)
-                    Surface(
-                        onClick = onViewPhoto,
-                        shape = RoundedCornerShape(10.dp),
-                        color = MaterialTheme.colorScheme.secondaryContainer,
-                        modifier = Modifier
-                            .defaultMinSize(minHeight = 48.dp)
-                            .semantics { contentDescription = openPhotoCd },
-                    ) {
-                        Row(
-                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(5.dp),
-                        ) {
-                            Icon(
-                                imageVector = Icons.Rounded.PhotoCamera,
-                                contentDescription = null,
-                                tint = MaterialTheme.colorScheme.onSecondaryContainer,
-                                modifier = Modifier.size(15.dp),
-                            )
-                            Text(
-                                text = stringResource(R.string.meter_detail_badge_photo),
-                                style = MaterialTheme.typography.labelMedium,
-                                color = MaterialTheme.colorScheme.onSecondaryContainer,
-                            )
-                        }
-                    }
-                }
-                if (reading.isRollover) {
-                    BelegChip(text = stringResource(R.string.meter_detail_badge_rollover))
-                }
-            }
-        }
-
-        if (!reading.note.isNullOrBlank()) {
-            Text(
-                text = reading.note,
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
-        }
-    }
-}
-
-@Composable
-private fun BelegChip(
-    text: String,
-    icon: ImageVector? = null,
-) {
-    Surface(
-        shape = RoundedCornerShape(8.dp),
-        color = MaterialTheme.colorScheme.surfaceContainer,
-    ) {
-        Row(
-            modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(4.dp),
-        ) {
-            if (icon != null) {
-                Icon(
-                    imageVector = icon,
-                    contentDescription = null,
-                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                    modifier = Modifier.size(13.dp),
-                )
-            }
-            Text(
-                text = text,
-                style = MaterialTheme.typography.labelSmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
         }

@@ -44,6 +44,12 @@ sealed interface MeterPulseDestination {
     data object HomeAssistant : MeterPulseDestination
 
     @Serializable
+    data object SettingsReminders : MeterPulseDestination
+
+    @Serializable
+    data object SettingsBackup : MeterPulseDestination
+
+    @Serializable
     data object ProviderReport : MeterPulseDestination
 
     @Serializable

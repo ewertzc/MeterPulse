@@ -122,6 +122,15 @@ class AnalyticsViewModel @Inject constructor(
         }
     }
 
+    fun openForSupplyPoint(supplyPointId: Long) {
+        filterState.update { current ->
+            current.copy(
+                selectedScope = AnalyticsScope.SupplyPoint(supplyPointId),
+                metric = AnalyticsMetric.CONSUMPTION,
+            )
+        }
+    }
+
     fun selectGranularity(granularity: AnalyticsGranularity) {
         filterState.update { current ->
             val nextOverlay = if (

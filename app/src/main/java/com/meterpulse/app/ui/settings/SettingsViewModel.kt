@@ -35,7 +35,10 @@ import com.meterpulse.app.domain.repository.MeterRepository
 import com.meterpulse.app.domain.repository.ReadingRepository
 import com.meterpulse.app.domain.repository.ReminderRepository
 import com.meterpulse.app.domain.time.TimeProvider
+import com.meterpulse.app.domain.usecase.BuildSettingsHubSummaryUseCase
+import com.meterpulse.app.domain.usecase.SettingsHubSummary
 import dagger.hilt.android.lifecycle.HiltViewModel
+import java.time.ZoneId
 import javax.inject.Inject
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -77,6 +80,7 @@ data class SettingsUiState(
     val reminderConfig: ReminderConfig = ReminderConfig(),
     val autoBackupConfig: AutoBackupConfig = AutoBackupConfig(),
     val backupHealth: BackupHealthAssessment = BackupHealthAssessment(),
+    val hubSummary: SettingsHubSummary = SettingsHubSummary(),
 )
 
 sealed interface SettingsEvent {
@@ -168,6 +172,14 @@ class SettingsViewModel @Inject constructor(
             config = aux.autoBackupConfig,
             nowEpochMillis = timeProvider.nowEpochMillis(),
         )
+        val hubSummary = BuildSettingsHubSummaryUseCase.build(
+            reminderConfig = aux.reminderConfig,
+            autoBackupConfig = aux.autoBackupConfig,
+            backupHealth = backupHealth,
+            haConfig = aux.haConfig,
+            haHasToken = aux.haHasToken,
+            zoneId = ZoneId.systemDefault(),
+        )
         SettingsUiState(
             supplyPointOptions = buildSupplyPointOptions(meters),
             isBusy = busy,
@@ -178,6 +190,7 @@ class SettingsViewModel @Inject constructor(
             reminderConfig = aux.reminderConfig,
             autoBackupConfig = aux.autoBackupConfig,
             backupHealth = backupHealth,
+            hubSummary = hubSummary,
         )
     }.stateIn(
         scope = viewModelScope,

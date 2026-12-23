@@ -366,6 +366,31 @@ object GermanNumberFormat {
         locale: Locale = Locale.getDefault(),
     ): String = "${shortMonthLabel(yearMonth, locale)} ${yearMonth.year % 100}"
 
+    fun formatYearMonthFull(
+        yearMonth: YearMonth,
+        locale: Locale = Locale.getDefault(),
+    ): String = "${fullMonthLabel(yearMonth, locale)} ${yearMonth.year}"
+
+    fun formatMonthShort(
+        yearMonth: YearMonth,
+        locale: Locale = Locale.getDefault(),
+    ): String = shortMonthLabel(yearMonth, locale)
+
+    fun formatNarrowMonth(
+        yearMonth: YearMonth,
+        locale: Locale = Locale.getDefault(),
+    ): String {
+        val narrow = yearMonth.month
+            .getDisplayName(TextStyle.NARROW_STANDALONE, locale)
+            .trim()
+            .trimEnd('.')
+        return if (narrow.isNotBlank()) {
+            narrow.uppercase(locale)
+        } else {
+            shortMonthLabel(yearMonth, locale).take(1).uppercase(locale)
+        }
+    }
+
     fun formatMonthSpan(
         firstMonth: YearMonth,
         lastMonth: YearMonth,

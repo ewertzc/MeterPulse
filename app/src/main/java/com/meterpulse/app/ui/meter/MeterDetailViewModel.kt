@@ -31,12 +31,15 @@ import com.meterpulse.app.domain.repository.MeterRepository
 import com.meterpulse.app.domain.repository.ReadingRepository
 import com.meterpulse.app.domain.time.TimeProvider
 import com.meterpulse.app.domain.usecase.BuildDashboardSnapshotUseCase
+import com.meterpulse.app.domain.usecase.BuildMeterDetailInsightsUseCase
+import com.meterpulse.app.domain.usecase.MeterDetailInsights
 import com.meterpulse.app.domain.usecase.ReadingHistoryItem
 import com.meterpulse.app.ui.common.GermanNumberFormat
 import com.meterpulse.app.ui.navigation.MeterPulseDestination
 import dagger.hilt.android.lifecycle.HiltViewModel
 import java.math.BigDecimal
 import java.time.LocalDate
+import java.time.YearMonth
 import javax.inject.Inject
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -109,6 +112,8 @@ data class MeterDetailUiState(
     val isLoading: Boolean = true,
     val meterWithRegisters: MeterWithRegisters? = null,
     val history: List<ReadingHistoryItem> = emptyList(),
+    val insights: MeterDetailInsights = MeterDetailInsights(),
+    val canOpenAnalytics: Boolean = false,
     val replacements: List<MeterReplacement> = emptyList(),
     val prepaymentRecommendation: PrepaymentRecommendation? = null,
     val balconySolarSummary: BalconySolarSummary? = null,
@@ -126,6 +131,8 @@ sealed interface MeterDetailEvent {
 }
 
 private data class MeterDetailOverlayState(
+    val selectedActivityYear: Int? = null,
+    val selectedMonthFilter: YearMonth? = null,
     val editReadingSheet: EditReadingSheetState? = null,
     val pendingDeleteReading: ReadingHistoryItem? = null,
     val editMeterSheet: EditMeterSheetState? = null,
@@ -184,26 +191,58 @@ class MeterDetailViewModel @Inject constructor(
         } else {
             emptyList()
         }
+        val today = timeProvider.today()
+        val chartScopeMeters = when {
+            meter == null -> emptyList()
+            meter.meter.isActive -> spMeters
+            else -> listOf(meter)
+        }
+        val chartTimelinesByRole = if (chartScopeMeters.isNotEmpty()) {
+            buildTimelinesByRole(chartScopeMeters, allReadings)
+        } else {
+            emptyMap()
+        }
+        val spTimelinesByRole = if (meter != null && meter.meter.isActive) {
+            chartTimelinesByRole
+        } else if (spMeters.isNotEmpty()) {
+            buildTimelinesByRole(spMeters, allReadings)
+        } else {
+            emptyMap()
+        }
+        val insights = if (meter != null) {
+            BuildMeterDetailInsightsUseCase.build(
+                meterWithRegisters = meter,
+                meterReadings = meterReadings,
+                chartScopeMeters = chartScopeMeters,
+                chartTimelinesByRole = chartTimelinesByRole,
+                allReadings = allReadings,
+                history = history,
+                asOfDate = today,
+                selectedActivityYear = overlay.selectedActivityYear,
+                selectedMonthFilter = overlay.selectedMonthFilter,
+            )
+        } else {
+            MeterDetailInsights()
+        }
+        val canOpenAnalytics = spMeters.any { it.meter.isActive }
         val balconySolarSummary = if (meter != null && isBalconySolar) {
-            val timelinesByRole = buildTimelinesByRole(spMeters, allReadings)
             BalconySolarSavingsCalculator.buildSummary(
-                timeline = timelinesByRole[RegisterRole.SOLAR_GENERATION],
+                timeline = spTimelinesByRole[RegisterRole.SOLAR_GENERATION],
                 balconySolarContracts = spContracts,
                 allMeters = allMeters,
                 allContracts = allContracts,
-                asOfDate = timeProvider.today(),
+                asOfDate = today,
             )
         } else {
             null
         }
         val recommendation = if (meter != null && meter.meter.isActive && !isBalconySolar) {
             if (spContracts.any { it.contract.isActive }) {
-                val timelinesByRole = buildTimelinesByRole(spMeters, allReadings)
                 PrepaymentProjectionEngine.projectBillingCycle(
                     meterType = meter.meter.meterType,
-                    timelinesByRole = timelinesByRole,
+                    timelinesByRole = spTimelinesByRole,
                     contracts = spContracts,
-                    asOfDate = timeProvider.today(),
+                    asOfDate = today,
                 ).prepaymentRecommendation
             } else {
                 null
@@ -215,6 +254,8 @@ class MeterDetailViewModel @Inject constructor(
             isLoading = false,
             meterWithRegisters = meter,
             history = history,
+            insights = insights,
+            canOpenAnalytics = canOpenAnalytics,
             prepaymentRecommendation = recommendation,
             balconySolarSummary = balconySolarSummary,
             editReadingSheet = overlay.editReadingSheet,
@@ -228,6 +269,30 @@ class MeterDetailViewModel @Inject constructor(
         started = SharingStarted.WhileSubscribed(5_000),
         initialValue = MeterDetailUiState(),
     )
+
+    fun selectActivityYear(year: Int) {
+        overlayState.update { current ->
+            val nextMonth = current.selectedMonthFilter?.takeIf { it.year == year }
+            current.copy(
+                selectedActivityYear = year,
+                selectedMonthFilter = nextMonth,
+            )
+        }
+    }
+
+    fun toggleMonthFilter(yearMonth: YearMonth) {
+        overlayState.update { current ->
+            val nextMonth = if (current.selectedMonthFilter == yearMonth) null else yearMonth
+            current.copy(
+                selectedActivityYear = yearMonth.year,
+                selectedMonthFilter = nextMonth,
+            )
+        }
+    }
+
+    fun clearMonthFilter() {
+        overlayState.update { it.copy(selectedMonthFilter = null) }
+    }
 
     fun openEditReading(item: ReadingHistoryItem) {
         val meter = latestMeter.value ?: return

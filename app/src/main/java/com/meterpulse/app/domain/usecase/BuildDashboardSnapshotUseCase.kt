@@ -610,31 +610,36 @@ object BuildDashboardSnapshotUseCase {
     private const val SPARKLINE_TREND_THRESHOLD = 0.03
     private const val SPARKLINE_MIN_TRAILING_MONTH_DAYS = 2L
 
-    private data class SparklineMonthEntry(
+    internal data class MonthlyDailyAverageEntry(
         val yearMonth: YearMonth,
-        val dailyAverage: Double,
+        val dailyAverage: BigDecimal,
+        val dailyAverageDouble: Double,
+        val monthConsumption: BigDecimal,
         val coveredDays: Long,
     )
 
-    private fun buildSparklineData(
+    internal fun primaryCurveRolesFor(meterType: MeterType): List<RegisterRole> = when (meterType) {
+        MeterType.ELECTRICITY_DUAL_HT_NT -> listOf(RegisterRole.HIGH_TARIFF_HT, RegisterRole.LOW_TARIFF_NT)
+        MeterType.ELECTRICITY_BIDIRECTIONAL_PV -> listOf(RegisterRole.GRID_IMPORT)
+        else -> listOf(meterType.defaultRegisterRoles.first())
+    }
+
+    internal fun computeMonthlyDailyAverageSeries(
         meterType: MeterType,
         timelinesByRole: Map<RegisterRole, ConsumptionTimeline>,
         asOfDate: LocalDate,
-    ): MeterSparklineData {
-        val roles = when (meterType) {
-            MeterType.ELECTRICITY_DUAL_HT_NT -> listOf(RegisterRole.HIGH_TARIFF_HT, RegisterRole.LOW_TARIFF_NT)
-            MeterType.ELECTRICITY_BIDIRECTIONAL_PV -> listOf(RegisterRole.GRID_IMPORT)
-            else -> listOf(meterType.defaultRegisterRoles.first())
-        }
+        maxMonths: Int = SPARKLINE_MAX_MONTHS,
+    ): List<MonthlyDailyAverageEntry> {
+        val roles = primaryCurveRolesFor(meterType)
         val timelines = roles.mapNotNull { timelinesByRole[it] }
-        if (timelines.isEmpty()) return MeterSparklineData()
+        if (timelines.isEmpty()) return emptyList()
 
-        val lastCovered = timelines.mapNotNull { it.lastCoveredDate }.maxOrNull() ?: return MeterSparklineData()
+        val lastCovered = timelines.mapNotNull { it.lastCoveredDate }.maxOrNull() ?: return emptyList()
         val effectiveLastDate = if (lastCovered.isAfter(asOfDate)) asOfDate else lastCovered
         val endMonth = YearMonth.from(effectiveLastDate)
-        val startMonth = endMonth.minusMonths((SPARKLINE_MAX_MONTHS - 1).toLong())
+        val startMonth = endMonth.minusMonths((maxMonths - 1).coerceAtLeast(0).toLong())
 
-        val rawEntries = mutableListOf<SparklineMonthEntry>()
+        val rawEntries = mutableListOf<MonthlyDailyAverageEntry>()
         var cursor = startMonth
         while (!cursor.isAfter(endMonth)) {
             val range = DateRange(cursor.atDay(1), cursor.atEndOfMonth())
@@ -649,19 +654,22 @@ object BuildDashboardSnapshotUseCase {
             }
             if (maxCoveredDays > 0L) {
                 // Daily average per month (kWh/d or m3/d) avoids artificial cliffs in partial current months.
-                val dailyAvg = monthTotal
+                val dailyAvgDecimal = monthTotal
                     .divide(
                         BigDecimal.valueOf(maxCoveredDays),
                         DomainMathConfig.INTERMEDIATE_SCALE,
                         DomainMathConfig.ROUNDING_MODE,
                     )
                     .roundReading()
-                    .toDouble()
-                if (dailyAvg.isFinite()) {
+                    .max(BigDecimal.ZERO)
+                val dailyAvgDouble = dailyAvgDecimal.toDouble()
+                if (dailyAvgDouble.isFinite()) {
                     rawEntries.add(
-                        SparklineMonthEntry(
+                        MonthlyDailyAverageEntry(
                             yearMonth = cursor,
-                            dailyAverage = dailyAvg.coerceAtLeast(0.0),
+                            dailyAverage = dailyAvgDecimal,
+                            dailyAverageDouble = dailyAvgDouble.coerceAtLeast(0.0),
+                            monthConsumption = monthTotal.roundReading().max(BigDecimal.ZERO),
                             coveredDays = maxCoveredDays,
                         ),
                     )
@@ -671,7 +679,7 @@ object BuildDashboardSnapshotUseCase {
         }
 
         // Guard against 1-day partial trailing month noise when enough prior months exist.
-        val entries = if (
+        return if (
             rawEntries.size >= 3 &&
             rawEntries.last().coveredDays < SPARKLINE_MIN_TRAILING_MONTH_DAYS
         ) {
@@ -679,8 +687,20 @@ object BuildDashboardSnapshotUseCase {
         } else {
             rawEntries
         }
+    }
 
-        val values = entries.map { it.dailyAverage }
+    private fun buildSparklineData(
+        meterType: MeterType,
+        timelinesByRole: Map<RegisterRole, ConsumptionTimeline>,
+        asOfDate: LocalDate,
+    ): MeterSparklineData {
+        val entries = computeMonthlyDailyAverageSeries(
+            meterType = meterType,
+            timelinesByRole = timelinesByRole,
+            asOfDate = asOfDate,
+        )
+
+        val values = entries.map { it.dailyAverageDouble }
         if (values.size < 2) {
             return MeterSparklineData(
                 monthlyValues = values,

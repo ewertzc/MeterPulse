@@ -25,6 +25,10 @@ import com.meterpulse.app.domain.repository.ContractRepository
 import com.meterpulse.app.domain.repository.MeterRepository
 import com.meterpulse.app.domain.repository.ReadingRepository
 import com.meterpulse.app.domain.time.TimeProvider
+import com.meterpulse.app.domain.usecase.ActiveContractMixInput
+import com.meterpulse.app.domain.usecase.BuildContractsInsightsUseCase
+import com.meterpulse.app.domain.usecase.ContractCardInsights
+import com.meterpulse.app.domain.usecase.ContractsPrepaymentHeroSummary
 import com.meterpulse.app.ui.common.GermanNumberFormat
 import dagger.hilt.android.lifecycle.HiltViewModel
 import java.math.BigDecimal
@@ -49,9 +53,13 @@ data class SupplyPointContractGroup(
     val prepaymentRecommendation: PrepaymentRecommendation? = null,
     val recommendationContractId: Long? = null,
     val autoFallbackElectricityRateCtPerKwh: BigDecimal? = null,
+    val cardInsightsByContractId: Map<Long, ContractCardInsights> = emptyMap(),
 ) {
     fun prepaymentRecommendationFor(contractId: Long): PrepaymentRecommendation? =
         if (contractId == recommendationContractId) prepaymentRecommendation else null
+
+    fun insightsFor(contractId: Long): ContractCardInsights =
+        cardInsightsByContractId[contractId] ?: ContractCardInsights()
 }
 
 data class PastContractItem(
@@ -59,6 +67,7 @@ data class PastContractItem(
     val primaryMeter: MeterWithRegisters,
     val contractWithPeriods: ContractWithPeriods,
     val prepaymentRecommendation: PrepaymentRecommendation? = null,
+    val cardInsights: ContractCardInsights = ContractCardInsights(),
 )
 
 sealed interface DocumentScanBanner {
@@ -134,6 +143,7 @@ data class TariffPeriodFormState(
 
 data class ContractsUiState(
     val isLoading: Boolean = true,
+    val prepaymentHero: ContractsPrepaymentHeroSummary? = null,
     val groups: List<SupplyPointContractGroup> = emptyList(),
     val pastContracts: List<PastContractItem> = emptyList(),
     val pastContractsExpanded: Boolean = false,
@@ -192,6 +202,7 @@ class ContractsViewModel @Inject constructor(
         val activeGroups = mutableListOf<SupplyPointContractGroup>()
         val activePastContracts = mutableListOf<PastContractItem>()
         val archivedGroupsWithContracts = mutableListOf<SupplyPointContractGroup>()
+        val heroMixInputs = mutableListOf<ActiveContractMixInput>()
         val autoElectricityRateCt = BalconySolarSavingsCalculator
             .resolveAutoElectricityRateContext(
                 allMeters = allMeters,
@@ -224,27 +235,53 @@ class ContractsViewModel @Inject constructor(
             val (_, overlaps) = TariffCostCalculator.resolveAndValidatePeriods(allSpContracts)
 
             if (activeMeter != null) {
-                val isBalconySolar = activeMeter.meter.meterType.isBalconySolar
+                val meterType = activeMeter.meter.meterType
+                val isBalconySolar = meterType.isBalconySolar
                 val (expiredContracts, currentContracts) = allSpContracts.partition { it.isExpired(today) }
-                val runningContractId = if (isBalconySolar) {
+                val runningContract = if (isBalconySolar) {
                     null
                 } else {
                     currentContracts
                         .firstOrNull { cwp -> cwp.contract.isActive && cwp.tariffPeriods.any { it.covers(today) } }
-                        ?.contract
-                        ?.id
                 }
-                val recommendation = if (!isBalconySolar && runningContractId != null) {
+                val runningContractId = runningContract?.contract?.id
+                val projection = if (!isBalconySolar && runningContractId != null) {
                     val timelinesByRole = buildTimelinesByRole(spMeters, readingsByRegisterId)
                     PrepaymentProjectionEngine.projectBillingCycle(
-                        meterType = activeMeter.meter.meterType,
+                        meterType = meterType,
                         timelinesByRole = timelinesByRole,
                         contracts = allSpContracts,
                         asOfDate = today,
-                    ).prepaymentRecommendation
+                    )
                 } else {
                     null
                 }
+                val recommendation = projection?.prepaymentRecommendation
+
+                if (!isBalconySolar) {
+                    val heroContract = runningContract
+                        ?: currentContracts.firstOrNull { it.contract.isActive }
+                    if (heroContract != null) {
+                        heroMixInputs.add(
+                            ActiveContractMixInput(
+                                medium = meterType.primaryMedium,
+                                meterType = meterType,
+                                contractWithPeriods = heroContract,
+                            ),
+                        )
+                    }
+                }
+
+                val insightsByContractId = currentContracts.associate { cwp ->
+                    cwp.contract.id to BuildContractsInsightsUseCase.buildCardInsights(
+                        contractWithPeriods = cwp,
+                        meterType = meterType,
+                        isExpiredOrArchived = false,
+                        projection = if (cwp.contract.id == runningContractId) projection else null,
+                        asOfDate = today,
+                    )
+                }
+
                 activeGroups.add(
                     SupplyPointContractGroup(
                         supplyPointId = supplyPointId,
@@ -254,6 +291,7 @@ class ContractsViewModel @Inject constructor(
                         prepaymentRecommendation = recommendation,
                         recommendationContractId = if (recommendation != null) runningContractId else null,
                         autoFallbackElectricityRateCtPerKwh = if (isBalconySolar) autoElectricityRateCt else null,
+                        cardInsightsByContractId = insightsByContractId,
                     ),
                 )
                 expiredContracts.forEach { expired ->
@@ -263,10 +301,26 @@ class ContractsViewModel @Inject constructor(
                             primaryMeter = primaryMeter,
                             contractWithPeriods = expired,
                             prepaymentRecommendation = null,
+                            cardInsights = BuildContractsInsightsUseCase.buildCardInsights(
+                                contractWithPeriods = expired,
+                                meterType = meterType,
+                                isExpiredOrArchived = true,
+                                projection = null,
+                                asOfDate = today,
+                            ),
                         ),
                     )
                 }
             } else {
+                val archivedInsightsByContractId = allSpContracts.associate { cwp ->
+                    cwp.contract.id to BuildContractsInsightsUseCase.buildCardInsights(
+                        contractWithPeriods = cwp,
+                        meterType = primaryMeter.meter.meterType,
+                        isExpiredOrArchived = true,
+                        projection = null,
+                        asOfDate = today,
+                    )
+                }
                 archivedGroupsWithContracts.add(
                     SupplyPointContractGroup(
                         supplyPointId = supplyPointId,
@@ -275,10 +329,16 @@ class ContractsViewModel @Inject constructor(
                         hasOverlapIssue = overlaps.isNotEmpty(),
                         prepaymentRecommendation = null,
                         recommendationContractId = null,
+                        cardInsightsByContractId = archivedInsightsByContractId,
                     ),
                 )
             }
         }
+
+        val prepaymentHero = BuildContractsInsightsUseCase.buildHeroSummary(
+            activeUtilityContracts = heroMixInputs,
+            asOfDate = today,
+        )
 
         val groupComparator = compareBy<SupplyPointContractGroup>(
             { it.primaryMeter.meter.meterType.primaryMedium.ordinal },
@@ -293,6 +353,7 @@ class ContractsViewModel @Inject constructor(
 
         ContractsUiState(
             isLoading = false,
+            prepaymentHero = prepaymentHero,
             groups = activeGroups.sortedWith(groupComparator),
             pastContracts = activePastContracts.sortedWith(pastContractComparator),
             pastContractsExpanded = overlay.pastContractsExpanded,

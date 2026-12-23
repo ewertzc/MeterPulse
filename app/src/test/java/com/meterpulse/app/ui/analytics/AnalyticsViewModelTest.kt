@@ -223,6 +223,89 @@ class AnalyticsViewModelTest {
 
         job.cancel()
     }
+
+    @Test
+    fun `openForSupplyPoint prefilters HT-NT, Gas, and Balcony Solar in CONSUMPTION mode even after AllTotalCosts`() = runTest(testDispatcher) {
+        val htNt = MeterWithRegisters(
+            meter = Meter(
+                id = 1L,
+                supplyPointId = 100L,
+                name = "Wärmepumpe HT/NT",
+                meterType = MeterType.ELECTRICITY_DUAL_HT_NT,
+                meterNumber = "HTNT-1",
+                createdAtEpochMillis = 1L,
+            ),
+            registers = listOf(
+                MeterRegister(id = 11L, meterId = 1L, role = RegisterRole.HIGH_TARIFF_HT, obisCode = "1.8.1", sortOrder = 0),
+                MeterRegister(id = 12L, meterId = 1L, role = RegisterRole.LOW_TARIFF_NT, obisCode = "1.8.2", sortOrder = 1),
+            ),
+        )
+        val gas = MeterWithRegisters(
+            meter = Meter(
+                id = 2L,
+                supplyPointId = 200L,
+                name = "Gasheizung",
+                meterType = MeterType.GAS,
+                meterNumber = "GAS-1",
+                createdAtEpochMillis = 2L,
+            ),
+            registers = listOf(
+                MeterRegister(id = 21L, meterId = 2L, role = RegisterRole.GAS_VOLUME, sortOrder = 0),
+            ),
+        )
+        val solar = MeterWithRegisters(
+            meter = Meter(
+                id = 3L,
+                supplyPointId = 300L,
+                name = "Balkonkraftwerk",
+                meterType = MeterType.BALCONY_SOLAR,
+                meterNumber = "BKW-1",
+                createdAtEpochMillis = 3L,
+            ),
+            registers = listOf(
+                MeterRegister(id = 31L, meterId = 3L, role = RegisterRole.SOLAR_GENERATION, sortOrder = 0),
+            ),
+        )
+
+        val meterRepo = InMemoryMeterRepo(listOf(htNt, gas, solar))
+        val readingRepo = InMemoryReadingRepo(
+            listOf(
+                Reading(id = 1L, registerId = 11L, readingDate = LocalDate.of(2026, 10, 1), recordedAtEpochMillis = 1L, value = BigDecimal("1000")),
+                Reading(id = 2L, registerId = 11L, readingDate = LocalDate.of(2026, 11, 1), recordedAtEpochMillis = 2L, value = BigDecimal("1200")),
+                Reading(id = 3L, registerId = 12L, readingDate = LocalDate.of(2026, 10, 1), recordedAtEpochMillis = 1L, value = BigDecimal("500")),
+                Reading(id = 4L, registerId = 12L, readingDate = LocalDate.of(2026, 11, 1), recordedAtEpochMillis = 2L, value = BigDecimal("650")),
+                Reading(id = 5L, registerId = 21L, readingDate = LocalDate.of(2026, 10, 1), recordedAtEpochMillis = 1L, value = BigDecimal("300")),
+                Reading(id = 6L, registerId = 21L, readingDate = LocalDate.of(2026, 11, 1), recordedAtEpochMillis = 2L, value = BigDecimal("420")),
+                Reading(id = 7L, registerId = 31L, readingDate = LocalDate.of(2026, 10, 1), recordedAtEpochMillis = 1L, value = BigDecimal("100")),
+                Reading(id = 8L, registerId = 31L, readingDate = LocalDate.of(2026, 11, 1), recordedAtEpochMillis = 2L, value = BigDecimal("145")),
+            ),
+        )
+        val contractRepo = InMemoryContractRepo(emptyList())
+
+        val vm = AnalyticsViewModel(meterRepo, readingRepo, contractRepo, fixedTime)
+        val job = launch { vm.uiState.collect {} }
+
+        // Start in AllTotalCosts + COST, then jump to each meter type cleanly
+        vm.openTotalCosts()
+        assertEquals(AnalyticsScope.AllTotalCosts, vm.uiState.value.snapshot.selectedScope)
+
+        vm.openForSupplyPoint(100L)
+        assertEquals(AnalyticsScope.SupplyPoint(100L), vm.uiState.value.snapshot.selectedScope)
+        assertEquals(AnalyticsMetric.CONSUMPTION, vm.uiState.value.snapshot.effectiveMetric)
+        assertTrue(vm.uiState.value.snapshot.isDualTariffSplit)
+
+        vm.openForSupplyPoint(200L)
+        assertEquals(AnalyticsScope.SupplyPoint(200L), vm.uiState.value.snapshot.selectedScope)
+        assertEquals(AnalyticsMetric.CONSUMPTION, vm.uiState.value.snapshot.effectiveMetric)
+        assertEquals(MeterType.GAS, vm.uiState.value.snapshot.selectedMeterType)
+
+        vm.openForSupplyPoint(300L)
+        assertEquals(AnalyticsScope.SupplyPoint(300L), vm.uiState.value.snapshot.selectedScope)
+        assertEquals(AnalyticsMetric.CONSUMPTION, vm.uiState.value.snapshot.effectiveMetric)
+        assertTrue(vm.uiState.value.snapshot.isBalconySolarScope)
+
+        job.cancel()
+    }
 }
 
 private class InMemoryMeterRepo(initial: List<MeterWithRegisters>) : MeterRepository {

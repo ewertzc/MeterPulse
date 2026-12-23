@@ -17,12 +17,15 @@ import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Add
@@ -35,6 +38,7 @@ import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
 import androidx.compose.material3.ExtendedFloatingActionButton
+import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.FloatingActionButtonDefaults
 import androidx.compose.material3.FloatingActionButtonMenu
 import androidx.compose.material3.FloatingActionButtonMenuItem
@@ -115,8 +119,10 @@ import com.meterpulse.app.ui.report.HandoverProtocolExportEvent
 import com.meterpulse.app.ui.report.HandoverProtocolExportSheet
 import com.meterpulse.app.ui.report.HandoverProtocolExportViewModel
 import com.meterpulse.app.ui.report.ProviderReportScreen
+import com.meterpulse.app.ui.settings.BackupSettingsScreen
 import com.meterpulse.app.ui.settings.CsvImportScreen
 import com.meterpulse.app.ui.settings.HomeAssistantScreen
+import com.meterpulse.app.ui.settings.RemindersSettingsScreen
 import com.meterpulse.app.ui.settings.SettingsScreen
 import com.meterpulse.app.ui.theme.MeterPulseThemeTokens
 import kotlinx.coroutines.launch
@@ -487,6 +493,28 @@ fun MeterPulseApp(
                                 )
                             }
                         }
+                        if (isOnContracts && contractsState.groups.isNotEmpty()) {
+                            FilledTonalButton(
+                                onClick = { contractsViewModel.openCreateContract() },
+                                modifier = Modifier
+                                    .padding(end = 8.dp)
+                                    .defaultMinSize(minHeight = 48.dp),
+                                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.Add,
+                                    contentDescription = stringResource(R.string.action_create_contract_cd),
+                                    modifier = Modifier.size(18.dp),
+                                )
+                                Spacer(modifier = Modifier.width(4.dp))
+                                Text(
+                                    text = stringResource(R.string.action_contract_short),
+                                    maxLines = 1,
+                                    softWrap = false,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                            }
+                        }
                     },
                     colors = TopAppBarDefaults.topAppBarColors(
                         containerColor = MaterialTheme.colorScheme.background,
@@ -557,22 +585,6 @@ fun MeterPulseApp(
                             fabMenuExpanded = false
                             dashboardViewModel.openCreateMeterSheet()
                         },
-                    )
-                }
-
-                isOnContracts && contractsState.groups.isNotEmpty() -> {
-                    ExtendedFloatingActionButton(
-                        onClick = { contractsViewModel.openCreateContract() },
-                        containerColor = extendedFabContainer,
-                        contentColor = extendedFabContent,
-                        modifier = extendedFabBorderModifier,
-                        icon = {
-                            Icon(
-                                imageVector = Icons.Rounded.Add,
-                                contentDescription = stringResource(R.string.action_create_contract_cd),
-                            )
-                        },
-                        text = { Text(text = stringResource(R.string.action_contract_short)) },
                     )
                 }
             }
@@ -687,6 +699,11 @@ fun MeterPulseApp(
                                 popUpTo<MeterPulseDestination.Overview>()
                             }
                         },
+                        onOpenAnalytics = { supplyPointId ->
+                            analyticsViewModel.openForSupplyPoint(supplyPointId)
+                            navController.popBackStack()
+                            navigateToTopLevel(MeterPulseDestination.Analytics)
+                        },
                         onExportQrLabel = qrLabelExportViewModel::exportSingleMeterLabel,
                     )
                 }
@@ -772,6 +789,12 @@ fun MeterPulseApp(
                         onPrintAllQrLabels = {
                             qrLabelExportViewModel.exportAllActiveMeterLabels(activeMeters)
                         },
+                        onOpenReminders = {
+                            navController.navigate(MeterPulseDestination.SettingsReminders)
+                        },
+                        onOpenBackup = {
+                            navController.navigate(MeterPulseDestination.SettingsBackup)
+                        },
                         onOpenHomeAssistant = {
                             navController.navigate(MeterPulseDestination.HomeAssistant)
                         },
@@ -780,6 +803,18 @@ fun MeterPulseApp(
                                 snackbarHostState.showSnackbar(message)
                             }
                         },
+                    )
+                }
+
+                composable<MeterPulseDestination.SettingsReminders> {
+                    RemindersSettingsScreen(
+                        onBack = { navController.popBackStack() },
+                    )
+                }
+
+                composable<MeterPulseDestination.SettingsBackup> {
+                    BackupSettingsScreen(
+                        onBack = { navController.popBackStack() },
                     )
                 }
 
