@@ -117,7 +117,7 @@ fun PrimaryAnalyticsChartCard(
     modifier: Modifier = Modifier,
 ) {
     val semantic = MeterPulseThemeTokens.semanticColors
-    val primaryAccent = snapshot.selectedMedium?.let { semantic.forMedium(it).accent }
+    val primaryAccent = snapshot.selectedMedium?.let { semantic.forMedium(it).chartAccent }
         ?: MaterialTheme.colorScheme.primary
     val secondaryBarAccent = primaryAccent.copy(alpha = 0.50f)
     val priorYearLineColor = MaterialTheme.colorScheme.onSurfaceVariant
@@ -303,7 +303,7 @@ fun PrimaryAnalyticsChartCard(
                 val axisLabel = rememberAxisLabelComponent(style = axisTextStyle)
                 val endAxisLabel = rememberAxisLabelComponent(style = endAxisTextStyle)
                 val guideline = rememberAxisGuidelineComponent(
-                    fill = Fill(MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.55f)),
+                    fill = Fill(MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.70f)),
                 )
 
                 val columnThickness = when {
@@ -653,8 +653,10 @@ fun PvBalanceChartCard(
     val resources = LocalResources.current
     val activeLocale = resources.activeLocale()
     val semantic = MeterPulseThemeTokens.semanticColors
-    val importColor = semantic.electricity.accent
-    val feedInColor = semantic.pvFeedIn.accent
+    val importColor = semantic.electricity.chartAccent
+    val feedInColor = semantic.pvFeedIn.chartAccent
+    val importTextColor = semantic.electricity.accent
+    val feedInTextColor = semantic.pvFeedIn.accent
     val buckets = pvBalance.buckets
     val pvAxisLabels = remember(buckets, activeLocale) {
         buckets.map { GermanNumberFormat.formatBucketAxisLabel(it.key, activeLocale) }
@@ -686,21 +688,21 @@ fun PvBalanceChartCard(
                 PvMetricMiniTile(
                     label = stringResource(R.string.chart_pv_import_label),
                     value = GermanNumberFormat.formatReading(pvBalance.totalGridImportKwh, MeasurementUnit.KWH, maxFractionDigits = 1),
-                    accent = importColor,
+                    accent = importTextColor,
                     modifier = Modifier.weight(1f),
                 )
             }
             PvMetricMiniTile(
                 label = stringResource(R.string.chart_pv_feed_in_label),
                 value = GermanNumberFormat.formatReading(pvBalance.totalPvFeedInKwh, MeasurementUnit.KWH, maxFractionDigits = 1),
-                accent = feedInColor,
+                accent = feedInTextColor,
                 modifier = Modifier.weight(1f),
             )
             if (pvBalance.hasCostData && pvBalance.totalFeedInCreditEur != null) {
                 PvMetricMiniTile(
                     label = stringResource(R.string.chart_pv_credit_label),
                     value = "−${GermanNumberFormat.formatCurrency(pvBalance.totalFeedInCreditEur)}",
-                    accent = feedInColor,
+                    accent = feedInTextColor,
                     modifier = Modifier.weight(1f),
                 )
             }
@@ -762,7 +764,7 @@ fun PvBalanceChartCard(
                 )
                 val axisLabel = rememberAxisLabelComponent(style = axisTextStyle)
                 val guideline = rememberAxisGuidelineComponent(
-                    fill = Fill(MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.55f)),
+                    fill = Fill(MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.70f)),
                 )
 
                 val colWidth = if (buckets.size >= 10) 7.dp else 12.dp

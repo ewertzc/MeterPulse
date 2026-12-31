@@ -40,6 +40,7 @@ class ReadingReminderWorker @AssistedInject constructor(
             activeMeters = meters,
             readings = readings,
             asOfDate = timeProvider.today(),
+            smartSkipEnabled = config.smartSkipEnabled,
         )
 
         if (decision.shouldNotify) {

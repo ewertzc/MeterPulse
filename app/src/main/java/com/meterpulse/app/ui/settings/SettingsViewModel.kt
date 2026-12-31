@@ -214,6 +214,12 @@ class SettingsViewModel @Inject constructor(
         }
     }
 
+    fun setSmartSkipEnabled(enabled: Boolean) {
+        viewModelScope.launch {
+            reminderRepository.setSmartSkipEnabled(enabled)
+        }
+    }
+
     fun setContractReminderEnabled(enabled: Boolean) {
         viewModelScope.launch {
             reminderRepository.setContractReminderEnabled(enabled)

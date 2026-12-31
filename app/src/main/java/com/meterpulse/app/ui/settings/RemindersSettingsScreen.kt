@@ -76,6 +76,7 @@ import com.meterpulse.app.R
 import com.meterpulse.app.domain.reminder.ReminderConfig
 import com.meterpulse.app.domain.reminder.ReminderDaySpec
 import com.meterpulse.app.ui.components.MeterPulseCard
+import com.meterpulse.app.ui.theme.MeterPulseSwitchDefaults
 import com.meterpulse.app.ui.theme.withTabularNumerals
 import java.util.Locale
 
@@ -306,13 +307,14 @@ fun RemindersSettingsScreen(
                                 viewModel.setReadingReminderEnabled(false)
                             }
                         },
+                        colors = MeterPulseSwitchDefaults.colors(),
                     )
                 }
 
                 AnimatedVisibility(visible = config.readingReminderEnabled) {
                     Column(
                         modifier = Modifier.fillMaxWidth(),
-                        verticalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalArrangement = Arrangement.spacedBy(10.dp),
                     ) {
                         Row(
                             modifier = Modifier.fillMaxWidth(),
@@ -333,11 +335,37 @@ fun RemindersSettingsScreen(
                                 modifier = Modifier.weight(1f),
                             )
                         }
-                        Text(
-                            text = stringResource(R.string.reminder_smart_skip_hint),
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        )
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .defaultMinSize(minHeight = 52.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                        ) {
+                            Column(
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .padding(end = 12.dp),
+                                verticalArrangement = Arrangement.spacedBy(2.dp),
+                            ) {
+                                Text(
+                                    text = stringResource(R.string.reminder_smart_skip_title),
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    color = MaterialTheme.colorScheme.onSurface,
+                                )
+                                Text(
+                                    text = stringResource(R.string.reminder_smart_skip_subtitle),
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
+                            }
+                            Switch(
+                                checked = config.smartSkipEnabled,
+                                onCheckedChange = viewModel::setSmartSkipEnabled,
+                                enabled = config.readingReminderEnabled,
+                                colors = MeterPulseSwitchDefaults.colors(),
+                            )
+                        }
                     }
                 }
 
@@ -379,6 +407,7 @@ fun RemindersSettingsScreen(
                                 viewModel.setContractReminderEnabled(false)
                             }
                         },
+                        colors = MeterPulseSwitchDefaults.colors(),
                     )
                 }
 
@@ -462,6 +491,7 @@ fun RemindersSettingsScreen(
                                 viewModel.setBackupReminderEnabled(false)
                             }
                         },
+                        colors = MeterPulseSwitchDefaults.colors(),
                     )
                 }
 

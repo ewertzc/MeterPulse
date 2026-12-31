@@ -34,6 +34,7 @@ data class ReminderConfig(
     val readingMinute: Int = DEFAULT_READING_MINUTE,
     val contractReminderEnabled: Boolean = false,
     val contractLeadDays: Int = DEFAULT_CONTRACT_LEAD_DAYS,
+    val smartSkipEnabled: Boolean = true,
 ) {
     init {
         require(readingHour in 0..23) { "readingHour must be in 0..23, got $readingHour." }
@@ -53,6 +54,8 @@ data class ReminderConfig(
 
 enum class SmartSkipReason {
     NO_ACTIVE_METERS,
+    SMART_SKIP_DISABLED,
+    YEAR_END_BYPASS,
     ALL_METERS_CURRENT,
     READINGS_NEEDED,
 }

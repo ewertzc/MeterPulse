@@ -101,6 +101,8 @@ import com.meterpulse.app.ui.common.labelRes
 import com.meterpulse.app.ui.common.shortLabelRes
 import com.meterpulse.app.ui.components.MediumSemanticBadge
 import com.meterpulse.app.ui.components.PrepaymentRecommendationLine
+import com.meterpulse.app.ui.theme.DarkBackground
+import com.meterpulse.app.ui.theme.LightSurface
 import com.meterpulse.app.ui.theme.MeterPulseThemeTokens
 import com.meterpulse.app.ui.theme.withTabularNumerals
 import java.time.LocalDate
@@ -755,8 +757,8 @@ internal fun MeterDetailChartCard(
                     path = fillPath,
                     brush = Brush.verticalGradient(
                         colors = listOf(
-                            pair.accent.copy(alpha = if (isDarkSurface) 0.28f else 0.20f),
-                            pair.accent.copy(alpha = 0f),
+                            pair.chartAccent.copy(alpha = if (isDarkSurface) 0.28f else 0.20f),
+                            pair.chartAccent.copy(alpha = 0f),
                         ),
                         startY = topPad,
                         endY = bottomY,
@@ -765,7 +767,7 @@ internal fun MeterDetailChartCard(
 
                 drawPath(
                     path = linePath,
-                    color = pair.accent,
+                    color = pair.chartAccent,
                     style = Stroke(
                         width = 2.4.dp.toPx(),
                         cap = StrokeCap.Round,
@@ -785,7 +787,7 @@ internal fun MeterDetailChartCard(
                     )
                     val center = Offset(mx, my)
                     drawCircle(color = surfaceColor, radius = markerOuterR, center = center)
-                    drawCircle(color = pair.accent, radius = markerInnerR, center = center)
+                    drawCircle(color = pair.chartAccent, radius = markerInnerR, center = center)
                 }
 
                 // Collision-free Ø reference pill placed on the clearer edge above/below the dashed line
@@ -844,13 +846,13 @@ internal fun MeterDetailChartCard(
                 if (activeSelectedIndex != null) {
                     val focusPoint = vertexPoints[activeSelectedIndex]
                     drawLine(
-                        color = pair.accent.copy(alpha = 0.42f),
+                        color = pair.chartAccent.copy(alpha = 0.42f),
                         start = Offset(focusPoint.x, topPad * 0.5f),
                         end = Offset(focusPoint.x, bottomY),
                         strokeWidth = 1.2.dp.toPx(),
                     )
                     drawCircle(
-                        color = pair.accent.copy(alpha = 0.22f),
+                        color = pair.chartAccent.copy(alpha = 0.22f),
                         radius = 9.5.dp.toPx(),
                         center = focusPoint,
                     )
@@ -860,7 +862,7 @@ internal fun MeterDetailChartCard(
                         center = focusPoint,
                     )
                     drawCircle(
-                        color = pair.accent,
+                        color = pair.chartAccent,
                         radius = 3.8.dp.toPx(),
                         center = focusPoint,
                     )
@@ -962,7 +964,7 @@ internal fun ReadingActivityStripCard(
 ) {
     val pair = MeterPulseThemeTokens.semanticColors.forMedium(medium)
     val activeLocale = LocalResources.current.activeLocale()
-    val selectedContentColor = if (pair.accent.luminance() > 0.30f) Color(0xFF0A0B0E) else Color.White
+    val selectedContentColor = if (pair.accent.luminance() > 0.30f) DarkBackground else LightSurface
 
     Card(
         modifier = modifier.fillMaxWidth(),
@@ -1076,7 +1078,7 @@ internal fun ReadingActivityStripCard(
                     val tileBg = when {
                         isSelected -> pair.accent
                         cell.hasReadings -> pair.container
-                        else -> MaterialTheme.colorScheme.surfaceContainer.copy(alpha = 0.65f)
+                        else -> MaterialTheme.colorScheme.surfaceContainer
                     }
                     val tileBorder = when {
                         isSelected -> null
@@ -1086,7 +1088,7 @@ internal fun ReadingActivityStripCard(
                     val tileContentColor = when {
                         isSelected -> selectedContentColor
                         cell.hasReadings -> pair.accent
-                        else -> MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.45f)
+                        else -> MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.60f)
                     }
 
                     Box(
@@ -1402,7 +1404,7 @@ internal fun ReadingTimelineRowCard(
                     center = Offset(centerX, dotY),
                 )
                 drawCircle(
-                    color = pair.accent,
+                    color = pair.chartAccent,
                     radius = 4.5.dp.toPx(),
                     center = Offset(centerX, dotY),
                     style = Stroke(width = 2.dp.toPx()),
@@ -1414,7 +1416,7 @@ internal fun ReadingTimelineRowCard(
                     center = Offset(centerX, dotY),
                 )
                 drawCircle(
-                    color = pair.accent,
+                    color = pair.chartAccent,
                     radius = 3.5.dp.toPx(),
                     center = Offset(centerX, dotY),
                 )
@@ -1577,7 +1579,7 @@ internal fun ReadingTimelineRowCard(
                             if (clamped > 0f) {
                                 val fillW = (w * clamped).coerceAtLeast(h.coerceAtMost(w))
                                 drawRoundRect(
-                                    color = pair.accent,
+                                    color = pair.chartAccent,
                                     topLeft = Offset.Zero,
                                     size = Size(fillW, h),
                                     cornerRadius = radius,

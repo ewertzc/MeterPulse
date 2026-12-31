@@ -10,6 +10,7 @@ interface ReminderRepository {
     suspend fun getConfig(): ReminderConfig
     suspend fun setReadingReminderEnabled(enabled: Boolean)
     suspend fun setReadingSchedule(daySpec: ReminderDaySpec, hour: Int, minute: Int)
+    suspend fun setSmartSkipEnabled(enabled: Boolean)
     suspend fun setContractReminderEnabled(enabled: Boolean)
     suspend fun setContractLeadDays(leadDays: Int)
     suspend fun getNotifiedDeadlineKeys(): Set<String>

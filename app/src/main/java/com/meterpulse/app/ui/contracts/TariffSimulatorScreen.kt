@@ -68,6 +68,7 @@ import com.meterpulse.app.ui.common.activeLocale
 import com.meterpulse.app.ui.common.labelRes
 import com.meterpulse.app.ui.components.MediumSemanticBadge
 import com.meterpulse.app.ui.components.MeterPulseCard
+import com.meterpulse.app.ui.theme.MeterPulseSwitchDefaults
 import com.meterpulse.app.ui.theme.MeterPulseThemeTokens
 import com.meterpulse.app.ui.theme.withTabularNumerals
 import java.math.BigDecimal
@@ -718,6 +719,7 @@ private fun AlternativeTariffInputsCard(
                     Switch(
                         checked = draft.excludeWastewater,
                         onCheckedChange = viewModel::updateExcludeWastewater,
+                        colors = MeterPulseSwitchDefaults.colors(),
                     )
                 }
                 if (!draft.excludeWastewater) {

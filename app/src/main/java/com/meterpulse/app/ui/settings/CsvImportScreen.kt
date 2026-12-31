@@ -43,6 +43,7 @@ import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
+import com.meterpulse.app.ui.theme.MeterPulseSwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
@@ -497,6 +498,7 @@ private fun MappingStep(
             Switch(
                 checked = uiState.hasHeaderRow,
                 onCheckedChange = onToggleHeader,
+                colors = MeterPulseSwitchDefaults.colors(),
             )
         }
 

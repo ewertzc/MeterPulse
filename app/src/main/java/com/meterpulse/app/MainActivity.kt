@@ -43,6 +43,7 @@ class MainActivity : ComponentActivity() {
             val qrMeterId by pendingQrMeterId.collectAsStateWithLifecycle()
             val isDark = resolveDarkTheme(shellUiState.themePreferences.themeMode)
 
+            // Align edge-to-edge system bar icon polarity with Graphite Dark (#121418) and Polished Light (#F2F4F8).
             DisposableEffect(isDark) {
                 val barStyle = if (isDark) {
                     SystemBarStyle.dark(AndroidColor.TRANSPARENT)

@@ -227,14 +227,14 @@
     <string name="action_create_contract_cd">Neuen Vertrag anlegen</string>
     <string name="action_contract_short">Vertrag</string>
     <string name="settings_appearance_title">Darstellung</string>
-    <string name="settings_appearance_subtitle">Wähle zwischen System-Einstellung, hellem Modern Daylight oder reinem AMOLED Dark (#000000).</string>
+    <string name="settings_appearance_subtitle">Wähle zwischen System-Einstellung, Hell oder Graphite Dunkel.</string>
     <string name="settings_dynamic_color_title">Dynamic Color (Material You)</string>
     <string name="settings_dynamic_color_subtitle">Semantische Medienfarben (Strom, PV, Gas, Wärme, Wasser) bleiben stets klar unterscheidbar.</string>
     <string name="settings_privacy_cd">Datenschutz-Status</string>
     <string name="settings_app_version">MeterPulse v%1$s</string>
     <string name="theme_mode_short_system">System</string>
-    <string name="theme_mode_short_daylight">Hell</string>
-    <string name="theme_mode_short_amoled">AMOLED</string>
+    <string name="theme_mode_short_light">Hell</string>
+    <string name="theme_mode_short_dark">Dunkel</string>
     <string name="settings_documents_title">Dokumente &amp; Drucken</string>
     <string name="settings_doc_tile_annual_pdf">Jahres-PDF</string>
     <string name="settings_doc_tile_handover_pdf">Übergabe-PDF</string>
@@ -293,8 +293,8 @@
     <string name="register_role_short_heat">Wärme</string>
     <string name="register_role_short_water">Wasser</string>
     <string name="theme_mode_system">System</string>
-    <string name="theme_mode_daylight">Modern Daylight</string>
-    <string name="theme_mode_amoled_dark">AMOLED Dark</string>
+    <string name="theme_mode_light">Hell</string>
+    <string name="theme_mode_dark">Dunkel</string>
 
     <!-- Ampel & Plausibilitäts-Komponenten (DE) -->
     <string name="ampel_title">Abschlags-Ampel</string>
@@ -847,7 +847,8 @@
     <string name="reminder_reading_day_dialog_title">Ablesetag wählen</string>
     <string name="reminder_reading_time_label">Uhrzeit</string>
     <string name="reminder_reading_time_dialog_title">Uhrzeit wählen</string>
-    <string name="reminder_smart_skip_hint">Smart Skip: Bleibt automatisch stumm, wenn alle aktiven Zähler diesen Monat oder in den letzten 3 Tagen bereits abgelesen wurden.</string>
+    <string name="reminder_smart_skip_title">Smart Skip</string>
+    <string name="reminder_smart_skip_subtitle">Überspringt, wenn alle aktiven Zähler in den letzten 3 Tagen abgelesen wurden (nie am 31.12. / 01.01.)</string>
     <string name="reminder_contract_title">Vertrags- &amp; Stichtags-Erinnerungen</string>
     <string name="reminder_contract_subtitle">Hinweise vor Tarifende und nächstem Abrechnungsstichtag</string>
     <string name="reminder_contract_lead_label">Vorlaufzeit</string>

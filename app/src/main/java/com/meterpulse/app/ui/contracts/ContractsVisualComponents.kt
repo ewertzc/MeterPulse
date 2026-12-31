@@ -176,7 +176,7 @@ internal fun ContractsPrepaymentHeroCard(
                     hero.segments.size,
                     totalMonthlyFormatted,
                 )
-                val segmentColors = hero.segments.map { semantic.forMedium(it.medium).accent }
+                val segmentColors = hero.segments.map { semantic.forMedium(it.medium).chartAccent }
 
                 Canvas(
                     modifier = Modifier
@@ -223,7 +223,7 @@ internal fun ContractsPrepaymentHeroCard(
                     verticalArrangement = Arrangement.spacedBy(4.dp),
                 ) {
                     hero.segments.forEach { seg ->
-                        val accent = semantic.forMedium(seg.medium).accent
+                        val accent = semantic.forMedium(seg.medium).chartAccent
                         Row(
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.spacedBy(5.dp),
@@ -470,7 +470,7 @@ internal fun VisualContractCard(
             insights.cycleProgress?.let { cycle ->
                 BillingCycleProgressRow(
                     progress = cycle,
-                    accentColor = mediumPair.accent,
+                    accentColor = mediumPair.chartAccent,
                 )
             }
 
@@ -1017,7 +1017,7 @@ private fun PrepaymentComparisonScaleBlock(
     when (scale.tone) {
         PrepaymentScaleTone.CREDIT_OR_ON_TRACK -> {
             accentColor = semantic.balanceCredit
-            containerColor = semantic.balanceCreditContainer.copy(alpha = if (isDarkSurface) 0.55f else 0.45f)
+            containerColor = semantic.balanceCreditContainer.copy(alpha = if (isDarkSurface) 0.55f else 0.65f)
             icon = if (scale.action == RecommendationAction.DECREASE && !scale.isAlreadyCovered) {
                 Icons.AutoMirrored.Rounded.TrendingDown
             } else {
@@ -1026,7 +1026,7 @@ private fun PrepaymentComparisonScaleBlock(
         }
         PrepaymentScaleTone.MILD_INCREASE -> {
             accentColor = semantic.balanceOnTrack
-            containerColor = semantic.balanceOnTrackContainer.copy(alpha = if (isDarkSurface) 0.55f else 0.45f)
+            containerColor = semantic.balanceOnTrackContainer.copy(alpha = if (isDarkSurface) 0.55f else 0.70f)
             icon = if (scale.action == RecommendationAction.SET_INITIAL) {
                 Icons.Rounded.Info
             } else {
@@ -1035,7 +1035,7 @@ private fun PrepaymentComparisonScaleBlock(
         }
         PrepaymentScaleTone.DEFICIT_INCREASE -> {
             accentColor = semantic.balanceDeficit
-            containerColor = semantic.balanceDeficitContainer.copy(alpha = if (isDarkSurface) 0.60f else 0.50f)
+            containerColor = semantic.balanceDeficitContainer.copy(alpha = if (isDarkSurface) 0.60f else 0.68f)
             icon = Icons.Rounded.WarningAmber
         }
     }

@@ -163,6 +163,7 @@ import com.meterpulse.app.domain.ocr.OcrPlausibilityStatus
 import com.meterpulse.app.domain.ocr.OcrReadingCandidate
 import com.meterpulse.app.domain.ocr.OcrStabilityState
 import com.meterpulse.app.ui.common.GermanNumberFormat
+import com.meterpulse.app.ui.theme.MeterPulseSwitchDefaults
 import com.meterpulse.app.ui.theme.MeterPulseThemeTokens
 import com.meterpulse.app.ui.theme.withTabularNumerals
 import java.util.Locale
@@ -1080,6 +1081,7 @@ private fun OcrLiveCameraContent(
                             Switch(
                                 checked = uiState.attachProofPhoto,
                                 onCheckedChange = viewModel::toggleAttachProofPhoto,
+                                colors = MeterPulseSwitchDefaults.colors(darkTheme = true),
                             )
                         }
                     }

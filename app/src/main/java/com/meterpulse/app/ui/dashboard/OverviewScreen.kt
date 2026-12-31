@@ -650,7 +650,7 @@ private fun GaugeMediumChipRow(
                             modifier = Modifier
                                 .size(8.dp)
                                 .clip(CircleShape)
-                                .background(pair.accent),
+                                .background(pair.chartAccent),
                         )
                         Text(
                             text = chipText,
@@ -701,7 +701,7 @@ private fun NeutralStatusPill(label: String) {
 @Composable
 private fun ContractAmpelRow(item: ContractAmpelItem) {
     val visual = ampelVisualSpec(item.projection.status)
-    val mediumAccent = MeterPulseThemeTokens.semanticColors.forMedium(item.medium).accent
+    val mediumAccent = MeterPulseThemeTokens.semanticColors.forMedium(item.medium).chartAccent
     val projectedNetCost = item.projection.projectedNetCostEur
     val projectedPrepayment = item.projection.projectedPrepaymentTotalEur
 
@@ -956,7 +956,7 @@ private fun MeterDashboardCard(
             ) {
                 MeterSparkline(
                     values = summary.sparkline.monthlyValues,
-                    accentColor = mediumPair.accent,
+                    accentColor = mediumPair.chartAccent,
                     surfaceColor = MaterialTheme.colorScheme.surface,
                     contentDescriptionText = stringResource(
                         R.string.overview_sparkline_cd,

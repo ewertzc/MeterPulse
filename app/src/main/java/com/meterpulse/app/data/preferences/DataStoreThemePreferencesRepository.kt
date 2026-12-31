@@ -40,8 +40,7 @@ class DataStoreThemePreferencesRepository @Inject constructor(
                 }
             }
             .map { prefs ->
-                val rawMode = prefs[KEY_THEME_MODE]
-                val mode = ThemeMode.entries.firstOrNull { it.name == rawMode } ?: ThemeMode.SYSTEM
+                val mode = resolveThemeMode(prefs[KEY_THEME_MODE])
                 val dynamicColor = prefs[KEY_DYNAMIC_COLOR] ?: true
                 ThemePreferences(
                     themeMode = mode,
@@ -62,8 +61,10 @@ class DataStoreThemePreferencesRepository @Inject constructor(
         }
     }
 
-    private companion object {
-        val KEY_THEME_MODE = stringPreferencesKey("theme_mode")
-        val KEY_DYNAMIC_COLOR = booleanPreferencesKey("dynamic_color")
+    internal companion object {
+        private val KEY_THEME_MODE = stringPreferencesKey("theme_mode")
+        private val KEY_DYNAMIC_COLOR = booleanPreferencesKey("dynamic_color")
+
+        fun resolveThemeMode(raw: String?): ThemeMode = ThemeMode.fromPersistedValue(raw)
     }
 }

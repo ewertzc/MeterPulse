@@ -100,8 +100,8 @@ fun HandoverReason.labelRes(): Int = when (this) {
 @StringRes
 fun ThemeMode.labelRes(): Int = when (this) {
     ThemeMode.SYSTEM -> R.string.theme_mode_system
-    ThemeMode.DAYLIGHT -> R.string.theme_mode_daylight
-    ThemeMode.AMOLED_DARK -> R.string.theme_mode_amoled_dark
+    ThemeMode.LIGHT -> R.string.theme_mode_light
+    ThemeMode.DARK -> R.string.theme_mode_dark
 }
 
 @StringRes

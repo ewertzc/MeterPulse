@@ -7,6 +7,7 @@ import com.meterpulse.app.domain.model.Reading
 import java.time.Duration
 import java.time.LocalDate
 import java.time.LocalDateTime
+import java.time.Month
 import java.time.YearMonth
 import java.time.temporal.ChronoUnit
 
@@ -130,18 +131,31 @@ object ReminderScheduleCalculator {
     ): Long = Duration.between(now, target).toMillis().coerceAtLeast(0L)
 
     /**
+     * Returns `true` at the turn of the year (`Dec 31` or `Jan 1`), when Smart Skip is bypassed
+     * so year-end / annual billing readings always trigger as long as active meters exist.
+     */
+    fun isYearEndBypassDate(asOfDate: LocalDate): Boolean =
+        (asOfDate.month == Month.DECEMBER && asOfDate.dayOfMonth == 31) ||
+            (asOfDate.month == Month.JANUARY && asOfDate.dayOfMonth == 1)
+
+    /**
      * Evaluates whether a monthly reading reminder should fire or be silently skipped (Smart Skip).
      *
-     * A meter is considered up-to-date when at least one of its registers has a reading either:
-     * - in the same calendar month (`YearMonth`) as [asOfDate], OR
-     * - within the last [recentWindowDays] days (`[asOfDate - recentWindowDays, asOfDate]`),
-     *   which cleanly suppresses reminders right across month boundaries (e.g. read Jan 30 -> Feb 1).
+     * Evaluation order:
+     * 1. No active meters -> always stay silent ([SmartSkipReason.NO_ACTIVE_METERS]).
+     * 2. [smartSkipEnabled] is `false` -> always notify ([SmartSkipReason.SMART_SKIP_DISABLED]).
+     * 3. Turn of the year (`Dec 31` or `Jan 1`, via [isYearEndBypassDate]) -> always bypass Smart
+     *    Skip so annual/year-end readings trigger ([SmartSkipReason.YEAR_END_BYPASS]).
+     * 4. All other dates -> a meter counts as recently read only if at least one of its registers
+     *    has a reading date in `[asOfDate.minusDays(recentWindowDays) .. asOfDate]`
+     *    (default 3 days).
      */
     fun evaluateSmartSkip(
         activeMeters: List<MeterWithRegisters>,
         readings: List<Reading>,
         asOfDate: LocalDate,
         recentWindowDays: Long = DEFAULT_RECENT_READING_WINDOW_DAYS,
+        smartSkipEnabled: Boolean = true,
     ): SmartSkipDecision {
         val enabledMeters = activeMeters.filter { it.meter.isActive }
         if (enabledMeters.isEmpty()) {
@@ -153,7 +167,24 @@ object ReminderScheduleCalculator {
             )
         }
 
-        val currentMonth = YearMonth.from(asOfDate)
+        if (!smartSkipEnabled) {
+            return SmartSkipDecision(
+                shouldNotify = true,
+                activeMeterCount = enabledMeters.size,
+                missingMeterNames = enabledMeters.map { it.meter.name },
+                reason = SmartSkipReason.SMART_SKIP_DISABLED,
+            )
+        }
+
+        if (isYearEndBypassDate(asOfDate)) {
+            return SmartSkipDecision(
+                shouldNotify = true,
+                activeMeterCount = enabledMeters.size,
+                missingMeterNames = enabledMeters.map { it.meter.name },
+                reason = SmartSkipReason.YEAR_END_BYPASS,
+            )
+        }
+
         val recentCutoff = asOfDate.minusDays(recentWindowDays.coerceAtLeast(0L))
         val readingsByRegisterId = readings.groupBy { it.registerId }
 
@@ -162,13 +193,11 @@ object ReminderScheduleCalculator {
                 val meterReadings = mwr.registers.flatMap { reg ->
                     readingsByRegisterId[reg.id].orEmpty()
                 }
-                val hasCurrentReading = meterReadings.any { reading ->
+                val hasRecentReading = meterReadings.any { reading ->
                     val date = reading.readingDate
-                    val inCurrentMonth = YearMonth.from(date) == currentMonth && !date.isAfter(asOfDate)
-                    val inRecentWindow = !date.isBefore(recentCutoff) && !date.isAfter(asOfDate)
-                    inCurrentMonth || inRecentWindow
+                    !date.isBefore(recentCutoff) && !date.isAfter(asOfDate)
                 }
-                !hasCurrentReading
+                !hasRecentReading
             }
             .map { it.meter.name }
 

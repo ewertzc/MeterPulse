@@ -94,18 +94,14 @@ fun PrepaymentBudgetGauge(
     val semantic = MeterPulseThemeTokens.semanticColors
     val visual = ampelVisualSpec(status)
 
-    val trackColor = if (isDarkSurface) {
-        Color.White.copy(alpha = 0.08f)
-    } else {
-        MaterialTheme.colorScheme.onSurface.copy(alpha = 0.10f)
-    }
+    val trackColor = MaterialTheme.colorScheme.surfaceContainerHighest
 
     val selectedSegment: GaugeArcSegment? = remember(model.segments, selectedMedium) {
         selectedMedium?.let { target -> model.segments.firstOrNull { it.medium == target } }
     }
 
     val glowColor = when {
-        selectedSegment != null -> semantic.forMedium(selectedSegment.medium).accent
+        selectedSegment != null -> semantic.forMedium(selectedSegment.medium).chartAccent
         model.isDeficit -> semantic.balanceDeficit
         else -> visual.accent
     }
@@ -242,7 +238,7 @@ fun PrepaymentBudgetGauge(
                 if (currentEndAngle > segStart) {
                     val animatedSweep = (minOf(segEnd, currentEndAngle) - segStart).coerceAtLeast(0f)
                     if (animatedSweep > 0f) {
-                        val segColor = semantic.forMedium(seg.medium).accent
+                        val segColor = semantic.forMedium(seg.medium).chartAccent
                         val alpha = segmentAlphas.getOrElse(index) { 1f }
                         drawArc(
                             color = segColor.copy(alpha = alpha),

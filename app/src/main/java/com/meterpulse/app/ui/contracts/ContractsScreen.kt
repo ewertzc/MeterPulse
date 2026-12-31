@@ -81,6 +81,7 @@ import com.meterpulse.app.ui.common.labelRes
 import com.meterpulse.app.ui.components.DateSelectorField
 import com.meterpulse.app.ui.components.MediumSemanticBadge
 import com.meterpulse.app.ui.components.MeterPulseCard
+import com.meterpulse.app.ui.theme.MeterPulseSwitchDefaults
 import com.meterpulse.app.ui.theme.MeterPulseThemeTokens
 import com.meterpulse.app.ui.theme.withTabularNumerals
 import java.math.BigDecimal
@@ -652,6 +653,7 @@ fun ContractFormSheet(
                 Switch(
                     checked = form.isActive,
                     onCheckedChange = { checked -> onUpdate { it.copy(isActive = checked) } },
+                    colors = MeterPulseSwitchDefaults.colors(),
                 )
             }
 
@@ -942,6 +944,7 @@ fun TariffPeriodFormSheet(
                         Switch(
                             checked = form.excludeWastewater,
                             onCheckedChange = { checked -> onUpdate { it.copy(excludeWastewater = checked) } },
+                            colors = MeterPulseSwitchDefaults.colors(),
                         )
                     }
                     if (!form.excludeWastewater) {

@@ -60,6 +60,7 @@ import com.meterpulse.app.ui.common.GermanNumberFormat
 import com.meterpulse.app.ui.common.labelRes
 import com.meterpulse.app.ui.components.MediumSemanticBadge
 import com.meterpulse.app.ui.components.MeterPulseCard
+import com.meterpulse.app.ui.theme.MeterPulseSwitchDefaults
 import com.meterpulse.app.ui.theme.MeterPulseThemeTokens
 import com.meterpulse.app.ui.theme.withTabularNumerals
 import kotlinx.coroutines.launch
@@ -481,6 +482,7 @@ private fun ProviderReportMeterCard(
                 checked = item.isReported,
                 enabled = item.canToggleReported,
                 onCheckedChange = onToggleReported,
+                colors = MeterPulseSwitchDefaults.colors(),
             )
         }
     }

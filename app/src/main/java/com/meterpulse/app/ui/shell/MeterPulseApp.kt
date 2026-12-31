@@ -124,6 +124,8 @@ import com.meterpulse.app.ui.settings.CsvImportScreen
 import com.meterpulse.app.ui.settings.HomeAssistantScreen
 import com.meterpulse.app.ui.settings.RemindersSettingsScreen
 import com.meterpulse.app.ui.settings.SettingsScreen
+import com.meterpulse.app.ui.theme.LightFabContainer
+import com.meterpulse.app.ui.theme.LightFabContent
 import com.meterpulse.app.ui.theme.MeterPulseThemeTokens
 import kotlinx.coroutines.launch
 
@@ -529,12 +531,12 @@ fun MeterPulseApp(
             val extendedFabContainer = if (isDark) {
                 MaterialTheme.colorScheme.surfaceContainerHighest
             } else {
-                MaterialTheme.colorScheme.primary
+                LightFabContainer
             }
             val extendedFabContent = if (isDark) {
                 MaterialTheme.colorScheme.onSurface
             } else {
-                MaterialTheme.colorScheme.onPrimary
+                LightFabContent
             }
             val extendedFabBorderModifier = if (isDark) {
                 Modifier.border(
@@ -1032,8 +1034,8 @@ private fun OverviewFabMenu(
         )
     } else {
         ToggleFloatingActionButtonDefaults.containerColor(
-            initialColor = MaterialTheme.colorScheme.primary,
-            finalColor = MaterialTheme.colorScheme.primary,
+            initialColor = LightFabContainer,
+            finalColor = LightFabContainer,
         )
     }
     val fabIconColor = if (isDark) {
@@ -1043,19 +1045,19 @@ private fun OverviewFabMenu(
         )
     } else {
         ToggleFloatingActionButtonDefaults.iconColor(
-            initialColor = MaterialTheme.colorScheme.onPrimary,
-            finalColor = MaterialTheme.colorScheme.onPrimary,
+            initialColor = LightFabContent,
+            finalColor = LightFabContent,
         )
     }
     val menuItemContainerColor = if (isDark) {
         MaterialTheme.colorScheme.surfaceContainerHighest
     } else {
-        MaterialTheme.colorScheme.primary
+        LightFabContainer
     }
     val menuItemContentColor = if (isDark) {
         MaterialTheme.colorScheme.onSurface
     } else {
-        MaterialTheme.colorScheme.onPrimary
+        LightFabContent
     }
     val fabCornerRadius by animateDpAsState(
         targetValue = if (expanded) 28.dp else 16.dp,

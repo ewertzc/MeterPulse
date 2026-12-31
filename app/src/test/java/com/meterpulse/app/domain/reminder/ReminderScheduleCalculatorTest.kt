@@ -133,39 +133,185 @@ class ReminderScheduleCalculatorTest {
     }
 
     @Test
-    fun `smart skip suppresses notification when all active meters have readings this month`() {
+    fun `reminder config defaults smartSkipEnabled to true for backward compatibility`() {
+        assertTrue(ReminderConfig().smartSkipEnabled)
+    }
+
+    @Test
+    fun `isYearEndBypassDate matches only Dec 31 and Jan 1`() {
+        assertFalse(ReminderScheduleCalculator.isYearEndBypassDate(LocalDate.of(2026, 12, 30)))
+        assertTrue(ReminderScheduleCalculator.isYearEndBypassDate(LocalDate.of(2026, 12, 31)))
+        assertTrue(ReminderScheduleCalculator.isYearEndBypassDate(LocalDate.of(2027, 1, 1)))
+        assertFalse(ReminderScheduleCalculator.isYearEndBypassDate(LocalDate.of(2027, 1, 2)))
+    }
+
+    @Test
+    fun `smart skip year-end bypass on Dec 31 always notifies despite yesterday or same-day readings`() {
         val m1 = meter(1L, "Electricity")
         val m2 = meter(2L, "Water")
+        val archived = meter(3L, "Archived", active = false)
+
+        val decision = ReminderScheduleCalculator.evaluateSmartSkip(
+            activeMeters = listOf(m1, m2, archived),
+            readings = listOf(
+                reading(100L, LocalDate.of(2026, 12, 30)), // 1 day ago
+                reading(200L, LocalDate.of(2026, 12, 31)), // same day
+            ),
+            asOfDate = LocalDate.of(2026, 12, 31),
+            smartSkipEnabled = true,
+        )
+
+        assertTrue(decision.shouldNotify)
+        assertEquals(SmartSkipReason.YEAR_END_BYPASS, decision.reason)
+        assertEquals(2, decision.activeMeterCount)
+        assertEquals(listOf("Electricity", "Water"), decision.missingMeterNames)
+    }
+
+    @Test
+    fun `smart skip year-end bypass on Jan 1 always notifies despite Dec 31 reading`() {
+        val m1 = meter(1L, "Electricity")
+
+        val decision = ReminderScheduleCalculator.evaluateSmartSkip(
+            activeMeters = listOf(m1),
+            readings = listOf(reading(100L, LocalDate.of(2026, 12, 31))), // 1 day ago
+            asOfDate = LocalDate.of(2027, 1, 1),
+            smartSkipEnabled = true,
+        )
+
+        assertTrue(decision.shouldNotify)
+        assertEquals(SmartSkipReason.YEAR_END_BYPASS, decision.reason)
+        assertEquals(1, decision.activeMeterCount)
+        assertEquals(listOf("Electricity"), decision.missingMeterNames)
+
+        // Jan 2 resumes standard 3-day Smart Skip window (Dec 31 is 2 days ago -> skips).
+        val jan2Decision = ReminderScheduleCalculator.evaluateSmartSkip(
+            activeMeters = listOf(m1),
+            readings = listOf(reading(100L, LocalDate.of(2026, 12, 31))),
+            asOfDate = LocalDate.of(2027, 1, 2),
+            smartSkipEnabled = true,
+        )
+        assertFalse(jan2Decision.shouldNotify)
+        assertEquals(SmartSkipReason.ALL_METERS_CURRENT, jan2Decision.reason)
+    }
+
+    @Test
+    fun `smart skip on Dec 31 stays silent when zero active meters exist`() {
+        val emptyDecision = ReminderScheduleCalculator.evaluateSmartSkip(
+            activeMeters = emptyList(),
+            readings = emptyList(),
+            asOfDate = LocalDate.of(2026, 12, 31),
+            smartSkipEnabled = true,
+        )
+
+        assertFalse(emptyDecision.shouldNotify)
+        assertEquals(0, emptyDecision.activeMeterCount)
+        assertTrue(emptyDecision.missingMeterNames.isEmpty())
+        assertEquals(SmartSkipReason.NO_ACTIVE_METERS, emptyDecision.reason)
+
+        val archivedOnlyDecision = ReminderScheduleCalculator.evaluateSmartSkip(
+            activeMeters = listOf(meter(1L, "Archived", active = false)),
+            readings = emptyList(),
+            asOfDate = LocalDate.of(2026, 12, 31),
+            smartSkipEnabled = true,
+        )
+        assertFalse(archivedOnlyDecision.shouldNotify)
+        assertEquals(SmartSkipReason.NO_ACTIVE_METERS, archivedOnlyDecision.reason)
+    }
+
+    @Test
+    fun `smart skip mid-month reading no longer skips month-end reminder`() {
+        val m1 = meter(1L, "Electricity")
+        val m2 = meter(2L, "Water")
+
         val decision = ReminderScheduleCalculator.evaluateSmartSkip(
             activeMeters = listOf(m1, m2),
             readings = listOf(
-                reading(100L, LocalDate.of(2026, 5, 2)),
-                reading(200L, LocalDate.of(2026, 5, 28)),
+                reading(100L, LocalDate.of(2026, 11, 19)), // 11 days ago, same month
+                reading(200L, LocalDate.of(2026, 11, 19)),
             ),
-            asOfDate = LocalDate.of(2026, 5, 31),
+            asOfDate = LocalDate.of(2026, 11, 30),
+            smartSkipEnabled = true,
         )
 
-        assertFalse(decision.shouldNotify)
-        assertEquals(SmartSkipReason.ALL_METERS_CURRENT, decision.reason)
-        assertTrue(decision.missingMeterNames.isEmpty())
+        assertTrue(decision.shouldNotify)
+        assertEquals(SmartSkipReason.READINGS_NEEDED, decision.reason)
+        assertEquals(listOf("Electricity", "Water"), decision.missingMeterNames)
     }
 
     @Test
-    fun `smart skip suppresses notification across month boundary within 3-day recent window`() {
+    fun `smart skip suppresses notification within 3-day window including across month boundary`() {
         val m1 = meter(1L, "Electricity")
-        // Read on Jan 30, reminder fires on Feb 1 (2 days later) -> still within 3-day window!
+
+        // Exact 3-day boundary: read Nov 27, reminder fires Nov 30 -> skips.
+        val threeDaysDecision = ReminderScheduleCalculator.evaluateSmartSkip(
+            activeMeters = listOf(m1),
+            readings = listOf(reading(100L, LocalDate.of(2026, 11, 27))),
+            asOfDate = LocalDate.of(2026, 11, 30),
+            smartSkipEnabled = true,
+        )
+        assertFalse(threeDaysDecision.shouldNotify)
+        assertEquals(SmartSkipReason.ALL_METERS_CURRENT, threeDaysDecision.reason)
+        assertTrue(threeDaysDecision.missingMeterNames.isEmpty())
+
+        // Cross-month: read Jan 30, reminder fires Feb 1 (2 days ago) -> skips.
+        val crossMonthDecision = ReminderScheduleCalculator.evaluateSmartSkip(
+            activeMeters = listOf(m1),
+            readings = listOf(reading(100L, LocalDate.of(2027, 1, 30))),
+            asOfDate = LocalDate.of(2027, 2, 1),
+            smartSkipEnabled = true,
+        )
+        assertFalse(crossMonthDecision.shouldNotify)
+        assertEquals(SmartSkipReason.ALL_METERS_CURRENT, crossMonthDecision.reason)
+    }
+
+    @Test
+    fun `smart skip notifies when latest reading is 4 days old`() {
+        val m1 = meter(1L, "Electricity")
+
         val decision = ReminderScheduleCalculator.evaluateSmartSkip(
             activeMeters = listOf(m1),
-            readings = listOf(reading(100L, LocalDate.of(2026, 1, 30))),
-            asOfDate = LocalDate.of(2026, 2, 1),
+            readings = listOf(reading(100L, LocalDate.of(2026, 11, 26))), // 4 days ago
+            asOfDate = LocalDate.of(2026, 11, 30),
+            smartSkipEnabled = true,
         )
 
-        assertFalse(decision.shouldNotify)
-        assertEquals(SmartSkipReason.ALL_METERS_CURRENT, decision.reason)
+        assertTrue(decision.shouldNotify)
+        assertEquals(SmartSkipReason.READINGS_NEEDED, decision.reason)
+        assertEquals(listOf("Electricity"), decision.missingMeterNames)
     }
 
     @Test
-    fun `smart skip notifies with missing meter names when at least one active meter is overdue`() {
+    fun `smart skip disabled always notifies active meters and stays silent when none exist`() {
+        val m1 = meter(1L, "Electricity")
+        val m2 = meter(2L, "Gas")
+
+        val disabledWithMeters = ReminderScheduleCalculator.evaluateSmartSkip(
+            activeMeters = listOf(m1, m2),
+            readings = listOf(
+                reading(100L, LocalDate.of(2026, 11, 30)),
+                reading(200L, LocalDate.of(2026, 11, 30)),
+            ),
+            asOfDate = LocalDate.of(2026, 11, 30),
+            smartSkipEnabled = false,
+        )
+        assertTrue(disabledWithMeters.shouldNotify)
+        assertEquals(SmartSkipReason.SMART_SKIP_DISABLED, disabledWithMeters.reason)
+        assertEquals(2, disabledWithMeters.activeMeterCount)
+        assertEquals(listOf("Electricity", "Gas"), disabledWithMeters.missingMeterNames)
+
+        val disabledEmpty = ReminderScheduleCalculator.evaluateSmartSkip(
+            activeMeters = emptyList(),
+            readings = emptyList(),
+            asOfDate = LocalDate.of(2026, 11, 30),
+            smartSkipEnabled = false,
+        )
+        assertFalse(disabledEmpty.shouldNotify)
+        assertEquals(SmartSkipReason.NO_ACTIVE_METERS, disabledEmpty.reason)
+        assertTrue(disabledEmpty.missingMeterNames.isEmpty())
+    }
+
+    @Test
+    fun `smart skip notifies with only missing meter names under partial recent readings`() {
         val m1 = meter(1L, "Electricity")
         val m2 = meter(2L, "Gas")
         val archived = meter(3L, "Old Meter", active = false)
@@ -173,10 +319,11 @@ class ReminderScheduleCalculatorTest {
         val decision = ReminderScheduleCalculator.evaluateSmartSkip(
             activeMeters = listOf(m1, m2, archived),
             readings = listOf(
-                reading(100L, LocalDate.of(2026, 5, 10)),
-                reading(200L, LocalDate.of(2026, 4, 15)), // stale
+                reading(100L, LocalDate.of(2026, 11, 28)), // 2 days ago -> current
+                reading(200L, LocalDate.of(2026, 11, 20)), // 10 days ago -> overdue
             ),
-            asOfDate = LocalDate.of(2026, 5, 31),
+            asOfDate = LocalDate.of(2026, 11, 30),
+            smartSkipEnabled = true,
         )
 
         assertTrue(decision.shouldNotify)

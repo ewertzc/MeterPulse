@@ -76,6 +76,7 @@ import com.meterpulse.app.ui.components.MediumSemanticBadge
 import com.meterpulse.app.ui.components.OutlierPreSaveConfirmationDialog
 import com.meterpulse.app.ui.components.PlausibilityFindingsBanner
 import com.meterpulse.app.ui.ocr.ProofPhotoViewerDialog
+import com.meterpulse.app.ui.theme.MeterPulseSwitchDefaults
 import com.meterpulse.app.ui.theme.withTabularNumerals
 import java.time.LocalDate
 
@@ -353,6 +354,7 @@ fun QuickReadingBottomSheet(
                     Switch(
                         checked = sheetState.reportedToProvider,
                         onCheckedChange = onReportedToggle,
+                        colors = MeterPulseSwitchDefaults.colors(),
                     )
                 }
             }
@@ -653,6 +655,7 @@ private fun RegisterInputBlock(
                 Switch(
                     checked = input.isRollover,
                     onCheckedChange = onRolloverToggle,
+                    colors = MeterPulseSwitchDefaults.colors(),
                 )
             }
         }

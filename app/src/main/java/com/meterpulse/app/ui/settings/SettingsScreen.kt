@@ -88,6 +88,7 @@ import com.meterpulse.app.domain.usecase.HomeAssistantHubSummary
 import com.meterpulse.app.domain.usecase.RemindersHubSummary
 import com.meterpulse.app.ui.common.GermanNumberFormat
 import com.meterpulse.app.ui.common.labelRes
+import com.meterpulse.app.ui.theme.MeterPulseSwitchDefaults
 import com.meterpulse.app.ui.theme.withTabularNumerals
 import java.util.Locale
 
@@ -281,8 +282,8 @@ fun SettingsScreen(
                         val shortLabel = stringResource(
                             when (mode) {
                                 ThemeMode.SYSTEM -> R.string.theme_mode_short_system
-                                ThemeMode.DAYLIGHT -> R.string.theme_mode_short_daylight
-                                ThemeMode.AMOLED_DARK -> R.string.theme_mode_short_amoled
+                                ThemeMode.LIGHT -> R.string.theme_mode_short_light
+                                ThemeMode.DARK -> R.string.theme_mode_short_dark
                             },
                         )
                         SegmentedButton(
@@ -329,6 +330,7 @@ fun SettingsScreen(
                         Switch(
                             checked = themePreferences.dynamicColor,
                             onCheckedChange = onDynamicColorToggled,
+                            colors = MeterPulseSwitchDefaults.colors(),
                         )
                     }
                 }
@@ -721,6 +723,7 @@ private fun CsvExportOptionsDialog(
                     Switch(
                         checked = state.includeUtf8Bom,
                         onCheckedChange = onToggleBom,
+                        colors = MeterPulseSwitchDefaults.colors(),
                     )
                 }
 

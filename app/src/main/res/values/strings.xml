@@ -227,14 +227,14 @@
     <string name="action_create_contract_cd">Create new contract</string>
     <string name="action_contract_short">Contract</string>
     <string name="settings_appearance_title">Appearance</string>
-    <string name="settings_appearance_subtitle">Choose between System default, bright Modern Daylight, or pure AMOLED Dark (#000000).</string>
+    <string name="settings_appearance_subtitle">Choose between System default, Light, or Graphite Dark.</string>
     <string name="settings_dynamic_color_title">Dynamic Color (Material You)</string>
     <string name="settings_dynamic_color_subtitle">Semantic medium colors (Electricity, PV, Gas, Heat, Water) always remain clearly distinct.</string>
     <string name="settings_privacy_cd">Privacy status</string>
     <string name="settings_app_version">MeterPulse v%1$s</string>
     <string name="theme_mode_short_system">System</string>
-    <string name="theme_mode_short_daylight">Daylight</string>
-    <string name="theme_mode_short_amoled">AMOLED</string>
+    <string name="theme_mode_short_light">Light</string>
+    <string name="theme_mode_short_dark">Dark</string>
     <string name="settings_documents_title">Documents &amp; print</string>
     <string name="settings_doc_tile_annual_pdf">Annual PDF</string>
     <string name="settings_doc_tile_handover_pdf">Handover PDF</string>
@@ -293,8 +293,8 @@
     <string name="register_role_short_heat">Heat</string>
     <string name="register_role_short_water">Water</string>
     <string name="theme_mode_system">System</string>
-    <string name="theme_mode_daylight">Modern Daylight</string>
-    <string name="theme_mode_amoled_dark">AMOLED Dark</string>
+    <string name="theme_mode_light">Light</string>
+    <string name="theme_mode_dark">Dark</string>
 
     <!-- Ampel & Plausibility Components (EN Default) -->
     <string name="ampel_title">Prepayment Balance</string>
@@ -847,7 +847,8 @@
     <string name="reminder_reading_day_dialog_title">Choose reminder day</string>
     <string name="reminder_reading_time_label">Time</string>
     <string name="reminder_reading_time_dialog_title">Choose reminder time</string>
-    <string name="reminder_smart_skip_hint">Smart Skip: stays silent automatically if all active meters were already read this month or within the last 3 days.</string>
+    <string name="reminder_smart_skip_title">Smart Skip</string>
+    <string name="reminder_smart_skip_subtitle">Skip if all active meters were read within the last 3 days (never skips Dec 31 / Jan 1)</string>
     <string name="reminder_contract_title">Contract &amp; billing deadlines</string>
     <string name="reminder_contract_subtitle">Alerts before tariff periods or annual billing cycles end</string>
     <string name="reminder_contract_lead_label">Lead time</string>

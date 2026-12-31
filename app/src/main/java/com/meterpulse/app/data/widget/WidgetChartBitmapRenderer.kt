@@ -18,12 +18,14 @@ import com.meterpulse.app.domain.math.PrepaymentTrafficLight
 import com.meterpulse.app.domain.model.ThemeMode
 import com.meterpulse.app.domain.model.UtilityMedium
 import com.meterpulse.app.domain.widget.WidgetGraphicSpecs
-import com.meterpulse.app.ui.theme.AmoledOnSurface
-import com.meterpulse.app.ui.theme.AmoledOnSurfaceVariant
+import com.meterpulse.app.ui.theme.DarkOnSurface
+import com.meterpulse.app.ui.theme.DarkOnSurfaceVariant
 import com.meterpulse.app.ui.theme.DarkSemanticColors
-import com.meterpulse.app.ui.theme.DaylightOnSurface
-import com.meterpulse.app.ui.theme.DaylightOnSurfaceVariant
+import com.meterpulse.app.ui.theme.DarkSurfaceContainerHighest
+import com.meterpulse.app.ui.theme.LightOnSurface
+import com.meterpulse.app.ui.theme.LightOnSurfaceVariant
 import com.meterpulse.app.ui.theme.LightSemanticColors
+import com.meterpulse.app.ui.theme.LightSurfaceContainerHighest
 
 /**
  * Pure Android `Canvas` bitmap renderer for Jetpack Glance homescreen widgets (zero extra deps).
@@ -32,7 +34,7 @@ import com.meterpulse.app.ui.theme.LightSemanticColors
  * - Strict bitmap dimensions from [WidgetGraphicSpecs] keeping total Binder payload < 250 KB.
  * - Dynamic `measureText()` auto-fit so long currency balances (e.g. `−1.245,80 €`) never collide
  *   with the 260° arc stroke.
- * - Theme-aware colors matching Modern Daylight (`#FFFFFF`) and AMOLED Dark (`#000000`).
+ * - Theme-aware colors matching Polished Light (`#FFFFFF`) and Graphite Dark (`#121418`).
  */
 internal object WidgetChartBitmapRenderer {
 
@@ -43,8 +45,8 @@ internal object WidgetChartBitmapRenderer {
     private const val RING_INNER_TEXT_MAX_WIDTH = (2f * (RING_RADIUS - RING_STROKE_PX / 2f)) * 0.84f
 
     fun isDarkTheme(context: Context, themeMode: ThemeMode): Boolean = when (themeMode) {
-        ThemeMode.AMOLED_DARK -> true
-        ThemeMode.DAYLIGHT -> false
+        ThemeMode.DARK -> true
+        ThemeMode.LIGHT -> false
         ThemeMode.SYSTEM -> {
             val nightMask = context.resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK
             nightMask == Configuration.UI_MODE_NIGHT_YES
@@ -78,7 +80,11 @@ internal object WidgetChartBitmapRenderer {
             style = Paint.Style.STROKE
             strokeWidth = RING_STROKE_PX
             strokeCap = Paint.Cap.ROUND
-            color = if (isDark) 0xFF222733.toInt() else 0xFFE5E9F0.toInt()
+            color = if (isDark) {
+                DarkSurfaceContainerHighest.toArgb()
+            } else {
+                LightSurfaceContainerHighest.toArgb()
+            }
         }
         val startAngle = gaugeModel?.startAngleDeg ?: PrepaymentGaugeCalculator.DEFAULT_START_ANGLE_DEG
         val totalSweep = gaugeModel?.totalSweepDeg ?: PrepaymentGaugeCalculator.DEFAULT_TOTAL_SWEEP_DEG
@@ -134,7 +140,7 @@ internal object WidgetChartBitmapRenderer {
                 color = if (emphasizeSublabelAsDeficit) {
                     statusAccentArgb(PrepaymentTrafficLight.DEFICIT, isDark)
                 } else {
-                    if (isDark) AmoledOnSurfaceVariant.toArgb() else DaylightOnSurfaceVariant.toArgb()
+                    if (isDark) DarkOnSurfaceVariant.toArgb() else LightOnSurfaceVariant.toArgb()
                 }
             }
             sublabelPaint.textSize = fitTextSize(
@@ -268,21 +274,21 @@ internal object WidgetChartBitmapRenderer {
 
     private fun mediumAccentArgb(medium: UtilityMedium, isDark: Boolean): Int =
         if (isDark) {
-            DarkSemanticColors.forMedium(medium).accent.toArgb()
+            DarkSemanticColors.forMedium(medium).chartAccent.toArgb()
         } else {
-            LightSemanticColors.forMedium(medium).accent.toArgb()
+            LightSemanticColors.forMedium(medium).chartAccent.toArgb()
         }
 
     private fun statusAccentArgb(status: PrepaymentTrafficLight, isDark: Boolean): Int = when (status) {
         PrepaymentTrafficLight.CREDIT ->
-            if (isDark) DarkSemanticColors.balanceCredit.toArgb() else 0xFF047857.toInt()
+            if (isDark) DarkSemanticColors.balanceCredit.toArgb() else LightSemanticColors.balanceCredit.toArgb()
         PrepaymentTrafficLight.ON_TRACK ->
-            if (isDark) DarkSemanticColors.balanceOnTrack.toArgb() else 0xFFB45309.toInt()
+            if (isDark) DarkSemanticColors.balanceOnTrack.toArgb() else LightSemanticColors.balanceOnTrack.toArgb()
         PrepaymentTrafficLight.DEFICIT ->
             if (isDark) DarkSemanticColors.balanceDeficit.toArgb() else LightSemanticColors.balanceDeficit.toArgb()
         PrepaymentTrafficLight.INSUFFICIENT_DATA,
         PrepaymentTrafficLight.NO_CONTRACT_DATA,
         PrepaymentTrafficLight.INCOMPLETE_TARIFF_DATA,
-        -> if (isDark) AmoledOnSurface.toArgb() else DaylightOnSurface.toArgb()
+        -> if (isDark) DarkOnSurface.toArgb() else LightOnSurface.toArgb()
     }
 }

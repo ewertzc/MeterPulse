@@ -58,6 +58,7 @@ import com.meterpulse.app.R
 import com.meterpulse.app.domain.report.HandoverReason
 import com.meterpulse.app.ui.common.labelRes
 import com.meterpulse.app.ui.components.DateSelectorField
+import com.meterpulse.app.ui.theme.MeterPulseSwitchDefaults
 import com.meterpulse.app.ui.theme.withTabularNumerals
 import java.time.LocalDate
 
@@ -239,6 +240,7 @@ fun HandoverProtocolExportSheet(
                                 checked = state.showArchivedMeters,
                                 onCheckedChange = null,
                                 enabled = !state.isExporting,
+                                colors = MeterPulseSwitchDefaults.colors(),
                             )
                         }
                     }
@@ -334,6 +336,7 @@ fun HandoverProtocolExportSheet(
                             checked = state.includePhotos,
                             onCheckedChange = null,
                             enabled = !state.isExporting,
+                            colors = MeterPulseSwitchDefaults.colors(),
                         )
                     }
                 }

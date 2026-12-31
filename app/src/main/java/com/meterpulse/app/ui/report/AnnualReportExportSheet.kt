@@ -48,6 +48,7 @@ import androidx.compose.ui.unit.dp
 import com.meterpulse.app.R
 import com.meterpulse.app.domain.report.ReportPeriodSpec
 import com.meterpulse.app.domain.report.ReportScope
+import com.meterpulse.app.ui.theme.MeterPulseSwitchDefaults
 import com.meterpulse.app.ui.theme.withTabularNumerals
 
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
@@ -322,6 +323,7 @@ fun AnnualReportExportSheet(
                                     checked = state.comparePreviousCycle,
                                     onCheckedChange = null,
                                     enabled = !state.isExporting,
+                                    colors = MeterPulseSwitchDefaults.colors(),
                                 )
                             }
                         }

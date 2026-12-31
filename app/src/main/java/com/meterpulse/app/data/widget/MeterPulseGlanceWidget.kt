@@ -387,7 +387,7 @@ private fun MeterPulseWidgetContent(
         action = ReminderLaunchAction.OPEN_OVERVIEW,
     )
 
-    // Outer subtle 1dp frame so AMOLED Dark (#000000) and Daylight (#FFFFFF) cards stay crisp on any wallpaper.
+    // Outer subtle 1dp frame so Graphite Dark (#121418) and Polished Light (#FFFFFF) cards stay crisp on any wallpaper.
     Box(
         modifier = GlanceModifier
             .fillMaxSize()

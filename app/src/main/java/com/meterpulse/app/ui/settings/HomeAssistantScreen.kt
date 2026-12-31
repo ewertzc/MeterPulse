@@ -84,6 +84,7 @@ import com.meterpulse.app.ui.common.labelRes
 import com.meterpulse.app.ui.common.toLocalizedMessage
 import com.meterpulse.app.ui.components.MeterPulseCard
 import com.meterpulse.app.ui.components.mediumIcon
+import com.meterpulse.app.ui.theme.MeterPulseSwitchDefaults
 import com.meterpulse.app.ui.theme.MeterPulseThemeTokens
 import java.time.Instant
 import java.time.ZoneId
@@ -208,6 +209,7 @@ fun HomeAssistantScreen(
                     Switch(
                         checked = uiState.config.enabled,
                         onCheckedChange = viewModel::setEnabled,
+                        colors = MeterPulseSwitchDefaults.colors(),
                     )
                 }
 
@@ -648,6 +650,7 @@ fun HomeAssistantScreen(
                         checked = uiState.config.backgroundSyncEnabled,
                         enabled = uiState.config.enabled && uiState.hasStoredToken && uiState.mappedCount > 0,
                         onCheckedChange = viewModel::setBackgroundSyncEnabled,
+                        colors = MeterPulseSwitchDefaults.colors(),
                     )
                 }
             }

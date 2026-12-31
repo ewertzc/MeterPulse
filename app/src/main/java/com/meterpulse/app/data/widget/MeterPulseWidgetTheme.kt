@@ -7,44 +7,52 @@ import androidx.glance.unit.ColorProvider
 import com.meterpulse.app.domain.math.PrepaymentTrafficLight
 import com.meterpulse.app.domain.model.ThemeMode
 import com.meterpulse.app.domain.model.UtilityMedium
-import com.meterpulse.app.ui.theme.AmoledBackground
-import com.meterpulse.app.ui.theme.AmoledOnSurface
-import com.meterpulse.app.ui.theme.AmoledOnSurfaceVariant
-import com.meterpulse.app.ui.theme.AmoledOutlineVariant
-import com.meterpulse.app.ui.theme.AmoledSurfaceContainer
-import com.meterpulse.app.ui.theme.AmoledSurfaceContainerHigh
+import com.meterpulse.app.ui.theme.DarkBackground
+import com.meterpulse.app.ui.theme.DarkOnSurface
+import com.meterpulse.app.ui.theme.DarkOnSurfaceVariant
+import com.meterpulse.app.ui.theme.DarkOutlineVariant
 import com.meterpulse.app.ui.theme.DarkSemanticColors
-import com.meterpulse.app.ui.theme.DaylightOnPrimary
-import com.meterpulse.app.ui.theme.DaylightOnSurface
-import com.meterpulse.app.ui.theme.DaylightOnSurfaceVariant
-import com.meterpulse.app.ui.theme.DaylightOutlineVariant
-import com.meterpulse.app.ui.theme.DaylightPrimary
-import com.meterpulse.app.ui.theme.DaylightSurface
-import com.meterpulse.app.ui.theme.DaylightSurfaceContainer
+import com.meterpulse.app.ui.theme.DarkSurface
+import com.meterpulse.app.ui.theme.DarkSurfaceContainer
+import com.meterpulse.app.ui.theme.DarkSurfaceContainerHighest
+import com.meterpulse.app.ui.theme.LightBackground
+import com.meterpulse.app.ui.theme.LightOnPrimary
+import com.meterpulse.app.ui.theme.LightOnSurface
+import com.meterpulse.app.ui.theme.LightOnSurfaceVariant
+import com.meterpulse.app.ui.theme.LightOutlineVariant
+import com.meterpulse.app.ui.theme.LightPrimary
 import com.meterpulse.app.ui.theme.LightSemanticColors
+import com.meterpulse.app.ui.theme.LightSurface
+import com.meterpulse.app.ui.theme.LightSurfaceContainer
 
 /**
- * Resolves Modern Daylight & AMOLED Dark tokens for Jetpack Glance while honoring the user's
- * explicit in-app [ThemeMode] preference (SYSTEM follows launcher day/night, LIGHT and DARK pin
- * the exact palette).
+ * Resolves Polished Light & Graphite Dark sibling tokens for Jetpack Glance while honoring the
+ * user's explicit in-app [ThemeMode] preference (SYSTEM follows launcher day/night, LIGHT and
+ * DARK pin the exact palette).
  */
 internal data class WidgetPalette(
     val themeMode: ThemeMode,
 ) {
-    val surface: ColorProvider = resolve(DaylightSurface, AmoledBackground)
-    val surfaceBorder: ColorProvider = resolve(DaylightOutlineVariant, AmoledOutlineVariant)
-    val rowSurface: ColorProvider = resolve(DaylightSurfaceContainer, AmoledSurfaceContainer)
-    val onSurface: ColorProvider = resolve(DaylightOnSurface, AmoledOnSurface)
-    val onSurfaceVariant: ColorProvider = resolve(DaylightOnSurfaceVariant, AmoledOnSurfaceVariant)
-    val ctaContainer: ColorProvider = resolve(DaylightPrimary, AmoledSurfaceContainerHigh)
-    val ctaContent: ColorProvider = resolve(DaylightOnPrimary, AmoledOnSurface)
+    val surface: ColorProvider = resolve(LightSurface, DarkBackground)
+    val surfaceBorder: ColorProvider = resolve(LightOutlineVariant, DarkOutlineVariant)
+    val rowSurface: ColorProvider = resolve(LightBackground, DarkSurface)
+    val onSurface: ColorProvider = resolve(LightOnSurface, DarkOnSurface)
+    val onSurfaceVariant: ColorProvider = resolve(LightOnSurfaceVariant, DarkOnSurfaceVariant)
+    val ctaContainer: ColorProvider = resolve(LightPrimary, DarkSurfaceContainerHighest)
+    val ctaContent: ColorProvider = resolve(LightOnPrimary, DarkOnSurface)
 
-    val creditText: ColorProvider = resolve(Color(0xFF047857), DarkSemanticColors.balanceCredit)
+    val creditText: ColorProvider = resolve(
+        LightSemanticColors.balanceCredit,
+        DarkSemanticColors.balanceCredit,
+    )
     val creditContainer: ColorProvider = resolve(
         LightSemanticColors.balanceCreditContainer,
         DarkSemanticColors.balanceCreditContainer,
     )
-    val onTrackText: ColorProvider = resolve(Color(0xFFB45309), DarkSemanticColors.balanceOnTrack)
+    val onTrackText: ColorProvider = resolve(
+        LightSemanticColors.balanceOnTrack,
+        DarkSemanticColors.balanceOnTrack,
+    )
     val onTrackContainer: ColorProvider = resolve(
         LightSemanticColors.balanceOnTrackContainer,
         DarkSemanticColors.balanceOnTrackContainer,
@@ -57,7 +65,7 @@ internal data class WidgetPalette(
         LightSemanticColors.balanceDeficitContainer,
         DarkSemanticColors.balanceDeficitContainer,
     )
-    val neutralContainer: ColorProvider = resolve(DaylightSurfaceContainer, AmoledSurfaceContainer)
+    val neutralContainer: ColorProvider = resolve(LightSurfaceContainer, DarkSurfaceContainer)
 
     fun statusAccent(status: PrepaymentTrafficLight): ColorProvider = when (status) {
         PrepaymentTrafficLight.CREDIT -> creditText
@@ -80,15 +88,15 @@ internal data class WidgetPalette(
     }
 
     fun mediumAccent(medium: UtilityMedium): ColorProvider {
-        val light = LightSemanticColors.forMedium(medium).accent
-        val dark = DarkSemanticColors.forMedium(medium).accent
+        val light = LightSemanticColors.forMedium(medium).chartAccent
+        val dark = DarkSemanticColors.forMedium(medium).chartAccent
         return resolve(light, dark)
     }
 
     @SuppressLint("RestrictedApi")
     private fun resolve(light: Color, dark: Color): ColorProvider = when (themeMode) {
-        ThemeMode.DAYLIGHT -> ColorProvider(light)
-        ThemeMode.AMOLED_DARK -> ColorProvider(dark)
+        ThemeMode.LIGHT -> ColorProvider(light)
+        ThemeMode.DARK -> ColorProvider(dark)
         ThemeMode.SYSTEM -> DayNightColorProvider(day = light, night = dark)
     }
 }

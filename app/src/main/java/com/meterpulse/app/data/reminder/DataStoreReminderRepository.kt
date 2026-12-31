@@ -72,6 +72,12 @@ class DataStoreReminderRepository @Inject constructor(
         }
     }
 
+    override suspend fun setSmartSkipEnabled(enabled: Boolean) {
+        context.reminderDataStore.edit { prefs ->
+            prefs[KEY_SMART_SKIP_ENABLED] = enabled
+        }
+    }
+
     override suspend fun setContractReminderEnabled(enabled: Boolean) {
         context.reminderDataStore.edit { prefs ->
             prefs[KEY_CONTRACT_ENABLED] = enabled
@@ -126,6 +132,7 @@ class DataStoreReminderRepository @Inject constructor(
         }
         val hour = (prefs[KEY_READING_HOUR] ?: ReminderConfig.DEFAULT_READING_HOUR).coerceIn(0, 23)
         val minute = (prefs[KEY_READING_MINUTE] ?: ReminderConfig.DEFAULT_READING_MINUTE).coerceIn(0, 59)
+        val smartSkipEnabled = prefs[KEY_SMART_SKIP_ENABLED] ?: true
         val contractEnabled = prefs[KEY_CONTRACT_ENABLED] ?: false
         val rawLead = prefs[KEY_CONTRACT_LEAD_DAYS] ?: ReminderConfig.DEFAULT_CONTRACT_LEAD_DAYS
         val leadDays = if (rawLead in ReminderConfig.ALLOWED_CONTRACT_LEAD_DAYS) {
@@ -141,6 +148,7 @@ class DataStoreReminderRepository @Inject constructor(
             readingMinute = minute,
             contractReminderEnabled = contractEnabled,
             contractLeadDays = leadDays,
+            smartSkipEnabled = smartSkipEnabled,
         )
     }
 
@@ -150,6 +158,7 @@ class DataStoreReminderRepository @Inject constructor(
         val KEY_READING_FIXED_DAY = intPreferencesKey("reading_reminder_fixed_day")
         val KEY_READING_HOUR = intPreferencesKey("reading_reminder_hour")
         val KEY_READING_MINUTE = intPreferencesKey("reading_reminder_minute")
+        val KEY_SMART_SKIP_ENABLED = booleanPreferencesKey("smart_skip_enabled")
         val KEY_CONTRACT_ENABLED = booleanPreferencesKey("contract_reminder_enabled")
         val KEY_CONTRACT_LEAD_DAYS = intPreferencesKey("contract_reminder_lead_days")
         val KEY_NOTIFIED_DEADLINE_KEYS = stringSetPreferencesKey("notified_deadline_keys")

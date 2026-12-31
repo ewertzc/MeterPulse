@@ -82,6 +82,7 @@ import com.meterpulse.app.ui.components.MeterPulseCard
 import com.meterpulse.app.ui.components.OutlierPreSaveConfirmationDialog
 import com.meterpulse.app.ui.components.PlausibilityFindingsBanner
 import com.meterpulse.app.ui.ocr.ProofPhotoViewerDialog
+import com.meterpulse.app.ui.theme.MeterPulseSwitchDefaults
 import com.meterpulse.app.ui.theme.MeterPulseThemeTokens
 import com.meterpulse.app.ui.theme.withTabularNumerals
 import java.time.LocalDate
@@ -674,7 +675,11 @@ private fun EditReadingSheet(
                 horizontalArrangement = Arrangement.SpaceBetween,
             ) {
                 Text(stringResource(R.string.quick_reading_reported_title), style = MaterialTheme.typography.bodyMedium)
-                Switch(checked = sheet.reportedToProvider, onCheckedChange = onReportedToggle)
+                Switch(
+                    checked = sheet.reportedToProvider,
+                    onCheckedChange = onReportedToggle,
+                    colors = MeterPulseSwitchDefaults.colors(),
+                )
             }
 
             Row(
@@ -685,7 +690,11 @@ private fun EditReadingSheet(
                 horizontalArrangement = Arrangement.SpaceBetween,
             ) {
                 Text(stringResource(R.string.quick_reading_rollover_toggle), style = MaterialTheme.typography.bodyMedium)
-                Switch(checked = sheet.isRollover, onCheckedChange = onRolloverToggle)
+                Switch(
+                    checked = sheet.isRollover,
+                    onCheckedChange = onRolloverToggle,
+                    colors = MeterPulseSwitchDefaults.colors(),
+                )
             }
 
             Button(
@@ -1066,6 +1075,7 @@ private fun MeterReplacementWizardSheet(
                 Switch(
                     checked = sheet.reportedToProvider,
                     onCheckedChange = { checked -> onUpdate { it.copy(reportedToProvider = checked) } },
+                    colors = MeterPulseSwitchDefaults.colors(),
                 )
             }
 
